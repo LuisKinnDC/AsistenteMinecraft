@@ -1093,9 +1093,9 @@ class Panel:
         Marca(fila, "Automático", self.v_auto, comando=self.actualizar_puerto).pack(side="left")
         self.e_puerto = Entrada(fila, self.v_puerto, mono=True, ancho=7, justificar="right")
         self.e_puerto.pack(side="right")
-        self.campo(t, "Clave de Groq (acciones y TikTok)", self.v_groq, mono=True, oculto=True)
+        self.campo(t, "Clave de Groq (acciones y charla)", self.v_groq, mono=True, oculto=True)
         self.campo(t, "Clave de Groq 2 (otra cuenta, más cuota)", self.v_groq2, mono=True, oculto=True)
-        self.campo(t, "Clave de Gemini (charla)", self.v_gemini, mono=True, oculto=True)
+        self.campo(t, "Clave de Gemini (TikTok y respaldo)", self.v_gemini, mono=True, oculto=True)
         self.campo(t, "Clave de Gemini 2 (otra cuenta, más cuota)", self.v_gemini2, mono=True, oculto=True)
         self.separador(t, 0, 8)
         for texto, var, comando in (("Voz y micrófono (tecla V)", self.v_voz_activa, None),

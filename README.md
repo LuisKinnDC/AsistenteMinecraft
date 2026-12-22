@@ -4,8 +4,8 @@ Compañera autónoma para **Minecraft Java 26.1 (LAN)**: juega, conversa por voz
 
 ```
  TikTok Live ──► tiktok_luna.py ─┐
- Micrófono  ───► sentidos.py ────┤                   ┌─► Groq    (conversación)
- Altavoces  ◄─── sentidos.py ◄───┼─► bot.js (:8080) ─┼─► Gemini  (acciones)
+ Micrófono  ───► sentidos.py ────┤                   ┌─► Groq    (acciones y charla)
+ Altavoces  ◄─── sentidos.py ◄───┼─► bot.js (:8080) ─┼─► Gemini  (TikTok y respaldo)
  Pantalla   ◄─── voice_orb.py ◄──┤        │          └─► Gemma   (respaldo)
  ESP-32S    ◄──► BotMinecraft ───┘        └─► Minecraft (LAN)
 ```
@@ -195,7 +195,7 @@ No usa la tarjeta gráfica. Si alguna vez va justa, Whisper puede ir en la RTX c
 
 Las órdenes cortas y claras ("sígueme", "vamos a explorar", "quédate", "duerme"/"a dormir", "come algo", "vamos a casa", "esta es nuestra casa", "pica 10 de tierra", "trae madera", "tala 3 árboles", "caza un chancho", "siembra trigo", "planta un árbol", "abona", "cosecha", "hazme un pico de piedra", "craftea una mesa", "súbete al barco", "equípate la espada", "dame la tierra", "recupera mis cosas", "guarda todo") se entienden **sin IA**: no gastan cuota y responde al instante con una frase de su personalidad. Lo que es charla o un encargo con matices sí va a la IA. Lo mismo con la charla corta ("hola", "gracias", "jaja", "chau", "bien hecho"): contesta con su personalidad sin IA, y a un "ok" o "dale" suelto no contesta. Si le dices varias cosas seguidas mientras piensa, van juntas en una sola petición, y las frases fantasma que Whisper oye con ruido ("subtítulos por…", "gracias por ver") se descartan.
 
-Cada proveedor tiene su tarea para no robarse la cuota: la **charla** va a Gemini (cuota de Google, aparte), las **acciones** al gpt-oss-120b de Groq y los comentarios de **TikTok** a Qwen. Solo si uno se agota pasa al de otra tarea (detalles en la sección de cuotas).
+Cada proveedor tiene su tarea para no robarse la cuota: las **acciones** y tu **charla** van a Groq (`gpt-oss-120b`) y los comentarios de **TikTok** a Gemini, que además es el respaldo cuando se acaba Groq. Solo si uno se agota pasa al de otra tarea (detalles en la sección de cuotas).
 
 Una orden nueva con acciones cancela la anterior. Puedes conversar mientras trabaja. Cuando le das un encargo de trabajo (picar, talar, sembrar, cazar…) lo termina y **se queda allí**, aunque te vayas: no te sigue sola. Dile «sígueme» o «ven» para que vuelva contigo.
 
@@ -221,15 +221,17 @@ Los colores se cambian al principio de `voice_orb.py` (`LUNA_CLARA`, `LAVANDA`, 
 
 ## 5. Cuotas en directos largos
 
-Luna funciona con **2 claves de Gemini y 2 de Groq** (cada una de otra cuenta, todas gratis; la segunda de cada una es opcional). Cada proveedor tiene su tarea para no robarse la cuota:
+Luna funciona con **2 claves de Groq y 2 de Gemini** (cada una de otra cuenta, todas gratis; la segunda de cada una es opcional). Groq se encarga de lo del juego y Gemini del chat de TikTok:
 
 | Uso | Va primero a | Si se agota |
 |---|---|---|
-| Tu voz y el chat del juego | Gemini `gemini-3.1-flash-lite` (clave 1 → clave 2) | Groq `gpt-oss-120b` → `qwen` → `gpt-oss-20b` → Gemma |
-| Acciones complejas | Groq `openai/gpt-oss-120b` (clave 1 → clave 2) | `qwen` → `gpt-oss-20b` → Gemini → Gemma → reglas locales |
-| Comentarios de TikTok | Groq `qwen/qwen3.8-27b` (clave 1 → clave 2) | `gpt-oss-20b` → Gemini → `gpt-oss-120b` → Gemma |
-| TikTok que pregunta cómo funciona Minecraft | Groq `gpt-oss-120b` (Qwen y el 20b inventan datos del juego) | `qwen` → `gpt-oss-20b` → Gemini → Gemma |
-| Comentarios espontáneos, reacciones, resúmenes | Gemini (clave 2 → clave 1) → `gpt-oss-20b` | frases locales (no gasta la cuota de los demás) |
+| Acciones complejas | Groq `openai/gpt-oss-120b` (clave 1 → clave 2) | `qwen` → `gpt-oss-20b` → **Gemini (respaldo)** → Gemma → reglas locales |
+| Tu voz y el chat del juego | Groq `gpt-oss-120b` (clave 2 → clave 1) | `qwen` → `gpt-oss-20b` → **Gemini (respaldo)** → Gemma |
+| Comentarios de TikTok | **Gemini** `gemini-3.1-flash-lite` (clave 1 → clave 2) | Groq `qwen` → `gpt-oss-20b` → Gemma (nunca el 120b de las acciones) |
+| TikTok que pregunta cómo funciona Minecraft | **Gemini** (clave 1 → clave 2) | Groq `gpt-oss-120b` → `qwen` → Gemma |
+| Comentarios espontáneos, reacciones, resúmenes | Groq `gpt-oss-20b` (clave 1 → clave 2) | frases locales (no gasta la cuota de los demás) |
+
+Con TikTok apagado, la cuota de Gemini queda libre entera como respaldo de las acciones y la charla cuando se acaban las 2 claves de Groq.
 
 **Lo que no gasta nada:** las órdenes cortas y claras, la charla corta ("hola", "gracias", "jaja", "chau"), el "ok" suelto, el resumen al terminar una orden y las frases fantasma del micrófono (ver la sección de órdenes).
 

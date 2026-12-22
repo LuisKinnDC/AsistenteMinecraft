@@ -1444,24 +1444,20 @@ const PROVEEDORES = {
 };
 
 const RUTAS = {
-  // Cada uso tiene su propio modelo (y cada modelo, su propia cuota por clave): no se roban tokens entre sí.
-  // Solo cuando el suyo se agota en las dos claves, se pasa al de otro uso.
-  // Cada proveedor tiene su tarea, así no se roban la cuota entre sí:
-  //   charla (tu voz y el chat)  -> Gemini clave 1 y luego clave 2 (cuota de Google, aparte de Groq; ~1-2 s, habla bien en peruano)
-  //   comentarios espontáneos    -> Gemini clave 2 primero, para dejar la clave 1 a la charla
-  //   acciones                   -> gpt-oss-120b de Groq (clave 1 y luego clave 2)
-  //   TikTok                     -> Qwen de Groq (clave 1 y luego clave 2)
-  // Solo cuando el suyo se agota se pasa a los de otra tarea. El 20b no va a la charla: se perdía con personalidades fuertes.
-  charla: ['gemini', 'gemini_2', 'groq120_2', 'qwen_2', 'qwen', 'groq_2', 'groq', 'groq120', 'gemma', 'gemma_2'],
-  tiktok: ['qwen', 'qwen_2', 'groq_2', 'groq', 'gemini_2', 'gemini', 'groq120_2', 'groq120', 'gemma_2', 'gemma'], // comentarios del directo
-  // Comentarios que preguntan cómo funciona Minecraft: Qwen y el 20b inventan datos del juego; el 120b acierta.
-  // Son pocos, así que apenas gastan la cuota de acciones.
-  tiktok_juego: ['groq120', 'groq120_2', 'qwen', 'qwen_2', 'groq', 'groq_2', 'gemini_2', 'gemini', 'gemma_2', 'gemma'],
-  accion: ['groq120', 'groq120_2', 'qwen_2', 'qwen', 'groq_2', 'groq', 'gemini_2', 'gemini', 'gemma_2', 'gemma'],
-  // La iniciativa propia nunca gasta la cuota de acciones: si Groq no está, usa frases locales.
-  // Comentarios espontáneos, reacciones y resúmenes: primero Gemini (otra cuota, aparte de Groq); si no, el 20b.
-  // Si todo eso se agota (o queda poca), frases locales: nunca gasta la cuota de TikTok ni de acciones.
-  iniciativa: ['gemini_2', 'gemini', 'groq', 'groq_2']
+  // Reparto (cada modelo tiene su propia cuota por clave, así que no se roban entre sí):
+  //   Groq   -> lo del juego: acciones (120b, clave 1 primero) y tu charla (120b, clave 2 primero; luego Qwen).
+  //   Gemini -> el chat de TikTok (clave 1 y luego clave 2). Si TikTok está apagado, sus cuotas quedan libres
+  //             y sirven de respaldo cuando se acaban las de las 2 claves de Groq.
+  // El 20b no va a la charla: se perdía con personalidades fuertes.
+  accion: ['groq120', 'groq120_2', 'qwen', 'qwen_2', 'groq', 'groq_2', 'gemini', 'gemini_2', 'gemma', 'gemma_2'],
+  charla: ['groq120_2', 'groq120', 'qwen_2', 'qwen', 'groq_2', 'groq', 'gemini', 'gemini_2', 'gemma', 'gemma_2'],
+  // TikTok nunca toca el 120b (es de las acciones): si Gemini se agota, sigue con Qwen y el 20b.
+  tiktok: ['gemini', 'gemini_2', 'qwen_2', 'qwen', 'groq_2', 'groq', 'gemma', 'gemma_2'],
+  // Comentarios que preguntan cómo funciona Minecraft: Gemini lo sabe bien; Qwen y el 20b inventan datos del juego.
+  tiktok_juego: ['gemini', 'gemini_2', 'groq120_2', 'groq120', 'qwen_2', 'qwen', 'gemma', 'gemma_2'],
+  // Comentarios espontáneos, reacciones y resúmenes: el 20b de Groq (nadie más lo usa primero).
+  // Si se agota (o queda poca), frases locales: nunca gasta la cuota de TikTok ni de acciones.
+  iniciativa: ['groq', 'groq_2']
 };
 
 function pausaPorError(err, fallos) {
