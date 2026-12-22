@@ -439,7 +439,9 @@ function limpiarTexto(texto) {
 /** Cómo se dice "sí, vale" en su forma de hablar. */
 function afirmacion() {
   const forma = typeof acento === 'string' ? acento : 'neutro';
-  return { peru: 'Ya', chile: 'Ya', mexico: 'Órale', argentina: 'Dale', colombia: 'De una', espana: 'Vale' }[forma] || 'Dale';
+  const opciones = { peru: ['Dale', 'Listo', 'Al toque', 'Va'], chile: ['Dale', 'Ya po', 'Al tiro'], mexico: ['Órale', 'Va', 'Sale'],
+    argentina: ['Dale', 'De una', 'Listo'], colombia: ['De una', 'Listo', 'Dale'], espana: ['Vale', 'Venga', 'Hecho'] }[forma] || ['Dale', 'Listo', 'Va'];
+  return elegir(opciones);
 }
 
 let hablandoHasta = 0; // hasta cuándo se calcula que sigue hablando
@@ -513,8 +515,41 @@ function enviarChat(texto) {
 // al terminar, la IA los cuenta en una frase con su personalidad (ver narrarResultado).
 let informeOrden = null;
 
+// Solo cuenta como muletilla si va suelta, seguida de coma o signo ("Ya, ...", "¡Pucha! ..."); "Ya fue" o "Ya voy" no.
+const MULETILLAS = /^\s*¡?\s*(ya|pucha|asu( mare)?|uff+|ay|oe|bueno|mano|causa|pues|ok|listo)\s*[,!.…]+\s*/i;
+// "Ya" sin coma ("Ya tengo...", "Ya terminé...") también cansa si se repite; pero "ya fue", "ya pe", "ya está" se respetan.
+const YA_SUELTO = /^\s*¡?\s*(ya)\s+(?!fue\b|pe\b|pues\b|est[aá]\b|estuvo\b|no\b)/i;
+const ultimosInicios = []; // con qué muletilla empezaron sus últimas frases
+const COLETILLAS = /,\s*(causa|mano|pata|bro|pe|oe)\s*([!.?…]*)\s*$/i;
+const ultimosFinales = []; // con qué coletilla terminaron ("..., causa")
+
+/** Lo mismo al final: si ya cerró con ", causa" hace poco, esta vez se quita. */
+function sinColetillaRepetida(texto) {
+  const m = COLETILLAS.exec(texto);
+  const final = m ? normalizar(m[1]) : '';
+  let resultado = texto;
+  if (final && ultimosFinales.includes(final)) resultado = texto.slice(0, m.index) + (m[2] || '.');
+  ultimosFinales.push(final);
+  if (ultimosFinales.length > 3) ultimosFinales.shift();
+  return resultado;
+}
+
+/** Si empieza con la misma muletilla que hace poco ("Ya, ...", "Ya, ..."), se la quita: repetida cansa. */
+function sinMuletillaRepetida(texto) {
+  const m = MULETILLAS.exec(texto) || YA_SUELTO.exec(texto);
+  const inicio = m ? normalizar(m[1]) : '';
+  let resultado = texto;
+  if (inicio && ultimosInicios.includes(inicio)) {
+    const resto = texto.slice(m[0].length).trim();
+    if (resto.length > 3) resultado = (texto.trimStart().startsWith('¡') && !resto.startsWith('¡') ? '¡' : '') + resto[0].toUpperCase() + resto.slice(1);
+  }
+  ultimosInicios.push(inicio);
+  if (ultimosInicios.length > 3) ultimosInicios.shift();
+  return resultado;
+}
+
 function decir(texto, { recordar = false, resultado = false } = {}) {
-  const limpio = limpiarTexto(texto);
+  const limpio = sinColetillaRepetida(sinMuletillaRepetida(limpiarTexto(texto)));
   if (!limpio) return;
   if (resultado && informeOrden) {
     informeOrden.push(limpio);
@@ -881,7 +916,7 @@ let personalidad = leerPersonalidad(process.env.ASISTENTE_PERSONALIDAD, process.
 const ACENTOS = {
   peru: 'Hablas como un joven gamer de Lima, Perú. Usa jerga peruana con naturalidad (no en cada frase): causa, pata, mano, bacán, ' +
     'chévere, al toque, asu, asu mare, pucha, qué roche, manyas, chamba, jato, ya fue, habla, piña (mala suerte), palta (vergüenza), ' +
-    'chancho/chanchito, jato, "ya" para decir que sí. NUNCA uses modismos de España (tío, vale, mola, guay, vosotros, pillar, vaya, ' +
+    'chancho/chanchito, oe, pe/pues. No abuses de "ya": casi nunca empieces con "Ya". NUNCA uses modismos de España (tío, vale, mola, guay, vosotros, pillar, vaya, ' +
     'joder) ni de México (wey, güey, chido, órale, neta, padre, ahorita).',
   mexico: 'Hablas como un joven gamer de México: wey, chido, órale, neta, qué onda, ahorita, con naturalidad. Nada de modismos de España.',
   argentina: 'Hablas como un joven gamer de Argentina, con voseo (vos tenés, mirá, dale): che, boludo (solo amistoso), re, posta, ' +
@@ -891,6 +926,20 @@ const ACENTOS = {
   espana: 'Hablas como un joven gamer de España: tío, vale, mola, guay, en plan, con naturalidad.',
   neutro: 'Hablas un español latino neutro y natural, sin modismos marcados de ningún país (nada de España: tío, vale, mola).'
 };
+// Expresiones típicas de cada personalidad en algunos países: dan el tono, no hay que usarlas todas ni siempre.
+const EXPRESIONES = {
+  peru: {
+    renegona: '"oe mano, así no es", "hazlo tú pues", "¿y por qué siempre yo?", "qué fastidio, ya voy pe", "otra vez yo, ¿no?", ' +
+      '"ni me pagas, mano", "aj, ya fue", "deja nomás, yo lo hago"',
+    toxica: '"qué manco eres, causa", "eso es skill issue, mano", "mira y aprende", "sin mí no duras ni un día", "qué roche lo tuyo", ' +
+      '"te estoy carreando, pe"',
+    sarcastica: '"uy, qué jugadón, ah", "de manual, causa", "felicitaciones, campeón", "qué tal nivel, oe", "aplausos pues"',
+    tierna: '"ay, cuídate pe", "no me dejes sola pues", "oe, ¿y yo qué?", "ya no me haces caso, ¿no?", "qué lindo, causa"',
+    caotica: '"¡asu mare, se viene el fin del mundo!", "¡corre, causa, corre!", "¡esto es épico, mano!", "¡qué locura, oe!"',
+    natural: '"chévere", "bacán", "al toque", "qué buena, causa", "dale"'
+  }
+};
+
 const leerAcento = (valor) => (ACENTOS[normalizar(valor || '').replace(/[^a-z]/g, '')] ? normalizar(valor).replace(/[^a-z]/g, '') : 'neutro');
 let acento = leerAcento(process.env.ASISTENTE_ACENTO);
 
@@ -903,6 +952,7 @@ function cambiarPersonalidad(modo, intensidad) {
 /** Base de todas las respuestas: quién es, cómo habla y su personalidad activa. */
 function bloquePersonalidad() {
   const activas = personalidad.modos.map((m) => PERSONALIDADES[m]);
+  const expresiones = personalidad.modos.map((m) => EXPRESIONES[acento]?.[m]).filter(Boolean);
   const textoPersonalidad = activas.length === 1
     ? `PERSONALIDAD ACTIVA: ${activas[0].nombre}: ${activas[0].texto()}\n`
     : `PERSONALIDAD ACTIVA: una mezcla de ${activas.length} facetas. Combínalas en una misma frase o alterna entre ellas según lo ` +
@@ -927,7 +977,10 @@ function bloquePersonalidad() {
     'Si te preguntan por qué actúas así, contéstalo con sentido y con tu personalidad.\n' +
     '7. QUIÉN HACE QUÉ: si el jugador te ordena algo A TI ("ponte", "equípate", "haz TU pico", "tu espada", "cómete"), es para ti: ' +
     'hazlo tú y no se lo des. Habla de lo que TÚ haces en primera persona; no le ordenes al jugador lo que te pidió a ti.\n' +
-    '8. LO INTERNO NO SE DICE: las etiquetas entre corchetes ([EVENTO: ...] y similares) y los datos de TU SITUACIÓN son solo para ti. ' +
+    '8. VARIEDAD: no empieces tus frases siempre igual ni repitas la misma muletilla (ya, pucha, asu, mano, causa...): ' +
+    'la mayoría de las veces entra directo con la idea, y cambia de expresiones de una respuesta a otra. ' +
+    'Tampoco cierres todas tus frases con "causa", "mano" o "pe": úsalos de vez en cuando.\n' +
+    '9. LO INTERNO NO SE DICE: las etiquetas entre corchetes ([EVENTO: ...] y similares) y los datos de TU SITUACIÓN son solo para ti. ' +
     'Nunca los escribas ni los leas en voz alta, y no recites tu situación como un informe (lugar, bioma, hora, distancia, enemigos): ' +
     'menciona algo de ella solo si te lo preguntan o viene al caso, y dilo con tus palabras en una frase natural.\n' +
     'Tu actitud es humor de personaje: aunque la intensidad sea 10, nunca insultes de verdad por el físico, el origen, el género ' +
@@ -936,6 +989,7 @@ function bloquePersonalidad() {
     textoPersonalidad +
     `INTENSIDAD: ${personalidad.intensidad}/10 (a mayor número, más marcada y exagerada es tu actitud, sin perder la lógica).\n` +
     `FORMA DE HABLAR: ${ACENTOS[acento]}\n` +
+    (expresiones.length ? `Expresiones que te salen naturales con tu personalidad (úsalas a veces, variando): ${expresiones.join('; ')}\n` : '') +
     'No inventes cosas que no aparezcan en tu situación ni digas que hiciste algo que no hiciste. ' +
     'Si te preguntan quién eres, quién te creó, cuándo naciste o para qué existes, responde con los datos de "Quién eres". ' +
     'Usa tus recuerdos con naturalidad cuando vengan al caso. ' +
@@ -1026,10 +1080,30 @@ const FRASES = {
   }
 };
 
+// Versiones peruanas de algunas frases locales (si la forma de hablar es Perú).
+const FRASES_PERU = {
+  renegona: {
+    golpe: () => ['Oe mano, ¿qué te pasa? Así no es.', '¿Y ahora me pegas? Hazlo tú pues, qué fastidio.', 'Aj, otra vez. Ni me pagas y encima me pegas.'],
+    peligro: ({ enemigo }) => [`Oe, ${enemigo}... ya voy, ya voy, qué fastidio.`, `¿Y por qué siempre yo con ${enemigo}? Ya fue, voy.`],
+    regalo: ({ usuario, detalle }) => [`${usuario}, gracias por ${detalle}. Por fin alguien me paga algo aquí, pe.`,
+      `Oe ${usuario}, ${detalle}... tú sí me valoras, no como otros.`],
+    muerte_jugador: () => ['Asu, te moriste... y seguro me toca ir por tus cosas, ¿no?', 'Otra vez al suelo, mano. Así no es pues.'],
+    dano_jugador: () => ['Oe, te están dando. Cuídate pues, que luego yo pago el pato.', 'Así no es, mano, esquiva.'],
+    iniciativa: () => ['Oe mano, ¿ya podemos descansar o qué?', 'Todo el día chambeando y ni un gracias, pe.'],
+    muerte_propia: () => ['Pucha, me morí. Ni morir tranquila me dejan, oe.'.replace('tranquila', g('tranquila', 'tranquilo'))]
+  },
+  toxica: {
+    golpe: () => ['¿Me pegaste? Qué manco eres, causa.', 'Pégale a los mobs, no a tu carry, pe.'],
+    muerte_jugador: () => ['Y al suelo. Skill issue, mano.', 'Asu, qué roche. Sin mí no duras ni un día, causa.']
+  }
+};
+
 /** Frase local de la personalidad activa para ese momento. */
 function frase(tipo, datos = {}) {
   // Con varias personalidades, cada vez habla una de ellas al azar.
-  const lista = (FRASES[elegir(personalidad.modos)]?.[tipo] || FRASES.natural[tipo])(datos);
+  const modo = elegir(personalidad.modos);
+  const peruana = acento === 'peru' ? FRASES_PERU[modo]?.[tipo] : null;
+  const lista = (peruana || FRASES[modo]?.[tipo] || FRASES.natural[tipo])(datos);
   return elegir(lista);
 }
 
@@ -1095,13 +1169,13 @@ const sistemaAccion = () =>
   '"hazme una cama" -> {"decir": "¡Voy por lana y madera!", "acciones": ["CRAFTEAR:bed:1", "DAR:bed:1"]}\n' +
   '"pica 4 piedras y guárdalas" -> {"decir": "¡Voy por ellas!", "acciones": ["PICAR:stone:4", "GUARDAR_COFRE"]}\n' +
   '"pica todas las pacas de heno y dámelas" -> {"decir": "¡Voy!", "acciones": ["PICAR:hay_block:todo", "DAR:hay_block"]}\n' +
-  '"recoge tu cama" -> {"decir": "¡Ya la quito!", "acciones": ["PICAR:bed:1"]}\n' +
+  '"recoge tu cama" -> {"decir": "La quito al toque.", "acciones": ["PICAR:bed:1"]}\n' +
   `"equípate la espada" -> {"decir": "¡${g('Lista', 'Listo')} para pelear!", "acciones": ["EQUIPAR:sword"]}\n` +
   '"súbete al barco" -> {"decir": "¡Allá voy!", "acciones": ["MONTAR:boat"]}\n' +
   '"siembra trigo" -> {"decir": "¡A sembrar!", "acciones": ["SEMBRAR:wheat_seeds"]}\n' +
-  '"pega a ese chanchito, quiero chuleta" -> {"decir": "Ya, voy por él.", "acciones": ["CAZAR:pig:1"]}\n' +
-  '"haz tu pico y tu espada" -> {"decir": "Ya, me los hago.", "acciones": ["CRAFTEAR:wooden_pickaxe:1", "CRAFTEAR:wooden_sword:1", "EQUIPAR:sword"]}\n' +
-  '"ponte la espada en la mano" -> {"decir": "Ya, me la pongo.", "acciones": ["EQUIPAR:sword"]}\n' +
+  '"pega a ese chanchito, quiero chuleta" -> {"decir": "Voy por él.", "acciones": ["CAZAR:pig:1"]}\n' +
+  '"haz tu pico y tu espada" -> {"decir": "Me los armo.", "acciones": ["CRAFTEAR:wooden_pickaxe:1", "CRAFTEAR:wooden_sword:1", "EQUIPAR:sword"]}\n' +
+  '"ponte la espada en la mano" -> {"decir": "Me la pongo.", "acciones": ["EQUIPAR:sword"]}\n' +
   '"planta un árbol y échale polvo de hueso" -> {"decir": "Al toque.", "acciones": ["PLANTAR_ARBOL::1", "ABONAR"]}\n' +
   '"busca diamantes en los cofres" -> {"decir": "Déjame ver.", "acciones": ["SACAR_COFRE:diamond"]}\n' +
   '"cosecha las zanahorias" -> {"decir": "¡Voy a la huerta!", "acciones": ["COSECHAR"]}\n' +
@@ -3512,7 +3586,8 @@ function narrarResultado(orden, informe) {
   enCola(async () => {
     const contenido =
       `TU SITUACIÓN\n${describirSituacion(false)}\n\nEl jugador te pidió: "${orden}". Ya terminaste. Lo que pasó de verdad: ${hechos}\n` +
-      'Cuéntaselo en UNA frase corta, con tu personalidad y tu forma de hablar. Usa solo esos datos, no inventes nada.';
+      'Cuéntaselo en UNA frase corta, con tu personalidad y tu forma de hablar. Usa solo esos datos, no inventes nada. ' +
+      'No empieces con "Ya" ni con "Listo": entra directo o con otra expresión.';
     const respuesta = await consultarIA('iniciativa', sistemaCharla(), contenido);
     decir(sinPreguntaFinal(respuesta || '') || hechos, { recordar: true });
   }).catch(() => decir(hechos));
