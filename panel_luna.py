@@ -780,7 +780,8 @@ RAZONAMIENTO = {"IA", "Agente", "Plan", "Personalidad", "Cerebro", "Luna"}
 PERCEPCION = {"Minecraft", "Jugador", "TikTok", "Evento", "WS", "Memoria", "Cuenta", "Montura"}
 PATRON_ERROR = re.compile(r"error|fall[oó]|no pude|no se pudo|exception|traceback|econn|\bwarn", re.I)
 NOMBRES_IA = {"groq": "Groq 20b", "groq_2": "Groq 20b · clave 2", "groq120": "Groq 120b", "groq120_2": "Groq 120b · clave 2",
-              "qwen": "Qwen", "qwen_2": "Qwen · clave 2", "gemini": "Gemini", "gemma": "Gemma"}
+              "groq_3": "Groq 20b · clave 3", "groq120_3": "Groq 120b · clave 3",
+              "qwen": "Qwen", "qwen_2": "Qwen · clave 2", "qwen_3": "Qwen · clave 3", "gemini": "Gemini", "gemma": "Gemma"}
 
 
 def color_etiqueta(etiqueta):
@@ -1077,6 +1078,7 @@ class Panel:
         self.v_puerto = tk.StringVar()
         self.v_groq = tk.StringVar()
         self.v_groq2 = tk.StringVar()
+        self.v_groq3 = tk.StringVar()
         self.v_gemini = tk.StringVar()
         self.v_voz_activa = tk.BooleanVar(value=True)
         self.v_tiktok = tk.BooleanVar(value=False)
@@ -1091,9 +1093,10 @@ class Panel:
         Marca(fila, "Automático", self.v_auto, comando=self.actualizar_puerto).pack(side="left")
         self.e_puerto = Entrada(fila, self.v_puerto, mono=True, ancho=7, justificar="right")
         self.e_puerto.pack(side="right")
-        self.campo(t, "Clave de Groq (principal: habla y acciones)", self.v_groq, mono=True, oculto=True)
-        self.campo(t, "Clave de Groq 2 (otra cuenta, de respaldo)", self.v_groq2, mono=True, oculto=True)
-        self.campo(t, "Clave de Gemini (respaldo)", self.v_gemini, mono=True, oculto=True)
+        self.campo(t, "Clave de Groq (acciones y TikTok)", self.v_groq, mono=True, oculto=True)
+        self.campo(t, "Clave de Groq 2 (otra cuenta, más cuota)", self.v_groq2, mono=True, oculto=True)
+        self.campo(t, "Clave de Groq 3 (otra cuenta, más cuota)", self.v_groq3, mono=True, oculto=True)
+        self.campo(t, "Clave de Gemini (charla)", self.v_gemini, mono=True, oculto=True)
         self.separador(t, 0, 8)
         for texto, var, comando in (("Voz y micrófono (tecla V)", self.v_voz_activa, None),
                                     ("Conectar TikTok Live (directo)", self.v_tiktok, self.actualizar_tiktok)):
@@ -2042,6 +2045,7 @@ class Panel:
         self.v_puerto.set(env.get("MC_PUERTO", ""))
         self.v_groq.set(env.get("GROQ_API_KEY", ""))
         self.v_groq2.set(env.get("GROQ_API_KEY_2", ""))
+        self.v_groq3.set(env.get("GROQ_API_KEY_3", ""))
         self.v_gemini.set(env.get("GEMINI_API_KEY", ""))
         self.v_usuario_tt.set(env.get("TIKTOK_USUARIO", ""))
         self.v_servidor.set(env.get("MC_SERVIDOR", ""))
@@ -2060,6 +2064,7 @@ class Panel:
             "MC_JUGADOR": self.v_jugador.get().strip(),
             "GROQ_API_KEY": self.v_groq.get().strip(),
             "GROQ_API_KEY_2": self.v_groq2.get().strip(),
+            "GROQ_API_KEY_3": self.v_groq3.get().strip(),
             "GEMINI_API_KEY": self.v_gemini.get().strip(),
             "TIKTOK_USUARIO": self.v_usuario_tt.get().strip().lstrip("@"),
             **({"MC_PUERTO": self.v_puerto.get().strip()} if self.v_puerto.get().strip() else {}),
@@ -2080,12 +2085,13 @@ class Panel:
     def entorno(self):
         env = dict(os.environ)
         for k in list(env):
-            if k.startswith("MC_") or k in ("GROQ_API_KEY", "GROQ_API_KEY_2", "GEMINI_API_KEY", "TIKTOK_USUARIO"):
+            if k.startswith("MC_") or k in ("GROQ_API_KEY", "GROQ_API_KEY_2", "GROQ_API_KEY_3", "GEMINI_API_KEY", "TIKTOK_USUARIO"):
                 del env[k]  # manda lo que diga el panel, no variables viejas del sistema
         env.update({
             "MC_JUGADOR": self.v_jugador.get().strip(),
             "GROQ_API_KEY": self.v_groq.get().strip(),
             "GROQ_API_KEY_2": self.v_groq2.get().strip(),
+            "GROQ_API_KEY_3": self.v_groq3.get().strip(),
             "GEMINI_API_KEY": self.v_gemini.get().strip(),
             "TIKTOK_USUARIO": self.v_usuario_tt.get().strip().lstrip("@"),
             **self.ajustes_juego(),

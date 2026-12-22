@@ -229,7 +229,7 @@ Los colores se cambian al principio de `voice_orb.py` (`LUNA_CLARA`, `LAVANDA`, 
 | Tu voz y el chat del juego | Groq `openai/gpt-oss-20b` | `gpt-oss-120b` → `qwen` → Gemini → Gemma |
 | Iniciativa propia | Groq `gpt-oss-20b` | frases locales (no gasta la cuota de los demás) |
 
-Con una **segunda clave de Groq** (`GROQ_API_KEY_2`, también en el panel), cada modelo de Groq se prueba primero con la clave 1 y, si se queda sin cuota, con la clave 2 antes de pasar al siguiente modelo. Así, con 2 claves y 3 modelos, hay 6 cuotas gratuitas de Groq antes de tener que usar Gemini.
+Con una **segunda y tercera clave de Groq** (`GROQ_API_KEY_2` y `GROQ_API_KEY_3`, de otras cuentas, también en el panel), cada modelo de Groq se prueba con la clave 1, luego la 2 y luego la 3 antes de pasar al siguiente modelo. Con 3 claves y 3 modelos hay 9 cuotas gratuitas de Groq (unas 900 peticiones al día), además de la de Gemini.
 
 Groq va primero porque es el único que responde siempre y rápido. Medido el 9 de diciembre de 2026, 4 rondas por modelo: Groq tardó 0,4–0,9 s en todas; `gemini-3.8-flash` no respondió ninguna vez en 30 s (por eso ya no se usa); `gemini-3.5-flash-lite` tarda ~7 s y a veces está saturado; Gemma tarda 16–28 s. Re-medido el mismo día: los Gemini más nuevos (3.8, 3.7, flash-latest) ya agotaban la cuota gratuita (error 429), así que el respaldo es `gemini-3.1-flash-lite`, que respondió siempre en 0,7–9 s. En Groq cada modelo tiene su propia cuota gratuita (1000 peticiones/día y 8000 tokens/min), así que acciones y conversación no se la quitan entre sí. Los modelos se pueden cambiar en `.env` con `LUNA_MODELO_GROQ`, `LUNA_MODELO_GROQ_ACCIONES`, `LUNA_MODELO_GEMINI` y `LUNA_MODELO_GEMMA`.
 

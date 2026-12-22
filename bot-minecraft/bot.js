@@ -68,6 +68,7 @@ const CONFIG = {
   geminiKey: process.env.GEMINI_API_KEY || '',
   groqKey: process.env.GROQ_API_KEY || '',
   groqKey2: process.env.GROQ_API_KEY_2 || '', // segunda cuenta: su propia cuota, se usa al agotarse la primera
+  groqKey3: process.env.GROQ_API_KEY_3 || '', // tercera cuenta (opcional): más cuota todavía
   groqUrl: process.env.GROQ_URL || 'https://api.groq.com/openai/v1/chat/completions',
   geminiUrl: process.env.GEMINI_URL || undefined,
   archivoMemoria: process.env.LUNA_MEMORIA || path.join(__dirname, 'memoria_luna.json')
@@ -1424,7 +1425,7 @@ const PROVEEDORES = {
   // Un "carril" por modelo y por clave: si la cuota de la clave 1 se agota (429), sigue la clave 2 con el mismo modelo.
   ...Object.fromEntries(
     [['groq', MODELO_GROQ], ['groq120', MODELO_GROQ_ACCIONES], ['qwen', MODELO_QWEN]].flatMap(([nombre, modelo]) =>
-      [[nombre, CONFIG.groqKey], [`${nombre}_2`, CONFIG.groqKey2]].map(([carril, clave]) => [
+      [[nombre, CONFIG.groqKey], [`${nombre}_2`, CONFIG.groqKey2], [`${nombre}_3`, CONFIG.groqKey3]].map(([carril, clave]) => [
         carril,
         { activo: Boolean(clave), pausaHasta: 0, fallos: 0, llamar: (s, c, o) => llamarGroq(modelo, clave, s, c, { ...o, carril }) }
       ])
@@ -1442,16 +1443,16 @@ const RUTAS = {
   //   acciones                   -> gpt-oss-120b de Groq (clave 1 y luego clave 2)
   //   TikTok                     -> Qwen de Groq (clave 1 y luego clave 2)
   // Solo cuando el suyo se agota se pasa a los de otra tarea. El 20b no va a la charla: se perdía con personalidades fuertes.
-  charla: ['gemini', 'groq120_2', 'qwen_2', 'qwen', 'groq_2', 'groq', 'groq120', 'gemma'],
-  tiktok: ['qwen', 'qwen_2', 'groq_2', 'groq', 'gemini', 'groq120_2', 'groq120', 'gemma'], // comentarios del directo
+  charla: ['gemini', 'groq120_3', 'groq120_2', 'qwen_3', 'qwen_2', 'qwen', 'groq_3', 'groq_2', 'groq', 'groq120', 'gemma'],
+  tiktok: ['qwen', 'qwen_2', 'qwen_3', 'groq_2', 'groq_3', 'groq', 'gemini', 'groq120_3', 'groq120_2', 'groq120', 'gemma'], // comentarios del directo
   // Comentarios que preguntan cómo funciona Minecraft: Qwen y el 20b inventan datos del juego; el 120b acierta.
   // Son pocos, así que apenas gastan la cuota de acciones.
-  tiktok_juego: ['groq120', 'groq120_2', 'qwen', 'qwen_2', 'groq', 'groq_2', 'gemini', 'gemma'],
-  accion: ['groq120', 'groq120_2', 'qwen_2', 'qwen', 'groq_2', 'groq', 'gemini', 'gemma'],
+  tiktok_juego: ['groq120', 'groq120_2', 'groq120_3', 'qwen', 'qwen_2', 'qwen_3', 'groq', 'groq_2', 'groq_3', 'gemini', 'gemma'],
+  accion: ['groq120', 'groq120_2', 'groq120_3', 'qwen_2', 'qwen_3', 'qwen', 'groq_2', 'groq_3', 'groq', 'gemini', 'gemma'],
   // La iniciativa propia nunca gasta la cuota de acciones: si Groq no está, usa frases locales.
   // Comentarios espontáneos, reacciones y resúmenes: primero Gemini (otra cuota, aparte de Groq); si no, el 20b.
   // Si todo eso se agota (o queda poca), frases locales: nunca gasta la cuota de TikTok ni de acciones.
-  iniciativa: ['gemini', 'groq', 'groq_2']
+  iniciativa: ['gemini', 'groq', 'groq_2', 'groq_3']
 };
 
 function pausaPorError(err, fallos) {
