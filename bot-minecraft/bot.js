@@ -551,7 +551,7 @@ function sinMuletillaRepetida(texto) {
   let resultado = texto;
   if (inicio && ultimosInicios.includes(inicio)) {
     const resto = texto.slice(m[0].length).trim();
-    if (resto.length > 3) resultado = (texto.trimStart().startsWith('¡') && !resto.startsWith('¡') ? '¡' : '') + resto[0].toUpperCase() + resto.slice(1);
+    if (resto.length > 3) resultado = (texto.trimStart().startsWith('¡') && !resto.startsWith('¡') ? '¡' : '') + resto.replace(/^([¿¡"«]*)(\p{L})/u, (_, signos, letra) => signos + letra.toUpperCase());
   }
   ultimosInicios.push(inicio);
   if (ultimosInicios.length > 3) ultimosInicios.shift();
@@ -1328,6 +1328,14 @@ function razonamientoGroq(modelo) {
 // El plan gratis da 100 peticiones al día por modelo y por clave: hay que repartirlas.
 const cuotas = {};
 let ultimoUso = null; // tokens de la última respuesta de Groq (para ver cuánto gasta cada cosa)
+const usadasHoy = { dia: new Date().toDateString() }; // peticiones de hoy por carril (Gemini no avisa cuántas quedan)
+function contarUso(carril) {
+  const hoy = new Date().toDateString();
+  if (usadasHoy.dia !== hoy) for (const k of Object.keys(usadasHoy)) delete usadasHoy[k];
+  usadasHoy.dia = hoy;
+  usadasHoy[carril] = (usadasHoy[carril] || 0) + 1;
+  return usadasHoy[carril];
+}
 
 /** "24h0m0s", "14m24s", "7.66s" -> milisegundos. */
 function aMilisegundos(texto) {
@@ -1429,15 +1437,17 @@ const PROVEEDORES = {
 const RUTAS = {
   // Cada uso tiene su propio modelo (y cada modelo, su propia cuota por clave): no se roban tokens entre sí.
   // Solo cuando el suyo se agota en las dos claves, se pasa al de otro uso.
-  // Tu voz y el chat del juego: el 120b (el 20b se perdía con personalidades fuertes y decía incoherencias).
-  // Empieza por la clave 2 para no gastar la cuota de las acciones, que van por la clave 1.
-  // Si el 120b de la clave 2 se agota, sigue con Qwen (otra cuota) antes de tocar el 120b de las acciones.
-  charla: ['groq120_2', 'qwen_2', 'qwen', 'groq120', 'gemini', 'groq_2', 'groq', 'gemma'],
-  tiktok: ['qwen', 'qwen_2', 'gemini', 'groq_2', 'groq', 'groq120_2', 'groq120', 'gemma'], // comentarios del directo
+  // Cada proveedor tiene su tarea, así no se roban la cuota entre sí:
+  //   charla (tu voz y el chat)  -> Gemini (cuota de Google, aparte de Groq; responde en ~1-2 s y habla bien en peruano)
+  //   acciones                   -> gpt-oss-120b de Groq (clave 1 y luego clave 2)
+  //   TikTok                     -> Qwen de Groq (clave 1 y luego clave 2)
+  // Solo cuando el suyo se agota se pasa a los de otra tarea. El 20b no va a la charla: se perdía con personalidades fuertes.
+  charla: ['gemini', 'groq120_2', 'qwen_2', 'qwen', 'groq_2', 'groq', 'groq120', 'gemma'],
+  tiktok: ['qwen', 'qwen_2', 'groq_2', 'groq', 'gemini', 'groq120_2', 'groq120', 'gemma'], // comentarios del directo
   // Comentarios que preguntan cómo funciona Minecraft: Qwen y el 20b inventan datos del juego; el 120b acierta.
   // Son pocos, así que apenas gastan la cuota de acciones.
   tiktok_juego: ['groq120', 'groq120_2', 'qwen', 'qwen_2', 'groq', 'groq_2', 'gemini', 'gemma'],
-  accion: ['groq120', 'groq120_2', 'qwen', 'qwen_2', 'groq', 'groq_2', 'gemini', 'gemma'],
+  accion: ['groq120', 'groq120_2', 'qwen_2', 'qwen', 'groq_2', 'groq', 'gemini', 'gemma'],
   // La iniciativa propia nunca gasta la cuota de acciones: si Groq no está, usa frases locales.
   // Comentarios espontáneos, reacciones y resúmenes: primero Gemini (otra cuota, aparte de Groq); si no, el 20b.
   // Si todo eso se agota (o queda poca), frases locales: nunca gasta la cuota de TikTok ni de acciones.
@@ -1464,17 +1474,20 @@ async function consultarIA(ruta, sistema, contenido, opciones = {}) {
       proveedor.fallos = 0;
       const cuota = cuotas[nombre];
       const uso = nombre.startsWith('gem') ? null : ultimoUso;
-      console.log(`[IA] ${ruta} -> ${nombre} (${Date.now() - inicio} ms)${cuota ? ` · quedan ${cuota.restantes}/${cuota.limite} hoy` : ''}` +
+      const usadas = contarUso(nombre);
+      console.log(`[IA] ${ruta} -> ${nombre} (${Date.now() - inicio} ms)${cuota ? ` · quedan ${cuota.restantes}/${cuota.limite} hoy` : ` · ${usadas} usadas hoy`}` +
         (uso?.entrada ? ` · ${uso.entrada} tokens de entrada (${uso.cache} en caché), ${uso.salida} de salida` : ''));
       return texto;
     } catch (err) {
       const pausa = pausaPorError(err, ++proveedor.fallos);
       proveedor.pausaHasta = Date.now() + pausa;
       const cuota = cuotas[nombre];
-      if (err.estado === 429 && /per day|RPD|TPD/i.test(err.message)) {
+      if (err.estado === 429 && /per ?day|RPD|TPD/i.test(err.message)) {
         // Cuota del día agotada en este carril: se usan los demás hasta que Groq la renueve.
         const minutos = cuota ? Math.max(1, Math.round((cuota.renuevaEn - Date.now()) / 60_000)) : Math.round(pausa / 60_000);
-        console.warn(`[IA] ${nombre}: se acabó la cuota gratis de hoy de este modelo con esta clave. Sigo con los demás; se renueva en ${minutos} min.`);
+        console.warn(nombre.startsWith('gem')
+          ? `[IA] ${nombre}: se acabó la cuota gratis de hoy de Google. La charla sigue con Groq; lo reintento en ${Math.round(pausa / 60_000)} min.`
+          : `[IA] ${nombre}: se acabó la cuota gratis de hoy de este modelo con esta clave. Sigo con los demás; se renueva en ${minutos} min.`);
       } else if (err.estado === 429) {
         console.warn(`[IA] ${nombre}: demasiadas peticiones seguidas (límite por minuto). Espero ${Math.round(pausa / 1000)} s y sigo con otro.`);
       } else {
@@ -3232,7 +3245,41 @@ function ordenRapida(textoOriginal) {
   if (!t || t.split(' ').length > 7) return null; // frases largas o con matices: mejor la IA
   const num = (texto, porDefecto) => /\b(\d{1,2})\b/.exec(texto)?.[1] || porDefecto;
   let m;
-  if (/^(sigueme|ven|vente|vamos|ven aca|ven aqui|acompaname|sigueme nomas)$/.test(t)) return [['SEGUIR']];
+  if (/\b(no|nunca|ni)\b/.test(t)) return null; // "no duermas", "no me sigas": mejor que lo entienda la IA
+  if (/^(sigueme|ven|vente|vamos|vamonos|ven aca|ven aqui|acompaname|sigueme nomas|exploremos|a explorar|a la aventura)$/.test(t) ||
+      /^(vamos|vamonos|ven|acompaname) (a explorar|de aventura|a pasear|de viaje|a caminar|a dar una vuelta|por ahi|juntos|conmigo)$/.test(t)) {
+    return [['SEGUIR']];
+  }
+  // Dormir, en cualquier forma: "duerme", "a dormir", "vamos a dormir", "ya es de noche duerme", "acuéstate"...
+  if (/\b(duerm\w*|dormir|acuestate|a la cama|a mimir)\b/.test(t) && !/\b(cama|camas)\b.*\b(haz|hazme|craftea|fabrica|pon|coloca)\b/.test(t)) {
+    return [['DORMIR']];
+  }
+  if (/^(come|come algo|comete algo|alimentate|busca comida|consigue comida|trae comida|busca algo de comer|consigue algo de comer)$/.test(t)) {
+    return [['COMIDA']];
+  }
+  if ((m = /^(?:ve|vete|anda|regresa|vuelve|vamos|volvamos|regresemos|vamonos) (?:a |al |a la |para la |para el |pa la )?(\w+)$/.exec(t)) &&
+      (m[1] in (memoria.lugares || {}) || ['casa', 'base'].includes(m[1]))) {
+    return [['IR_A', m[1]]];
+  }
+  if ((m = /^(?:esta es (?:nuestra|mi|la|tu) |este es (?:nuestro|mi|el|tu) |recuerda (?:esta|este|la|el) |guarda este lugar como (?:la |el )?)(\w+)$/.exec(t))) {
+    return [['GUARDAR_LUGAR', m[1]]];
+  }
+  if (/^(recupera|ve por|anda por|trae) (mis|tus|las|nuestras) cosas$/.test(t)) return [['RECUPERAR']];
+  if (/^(planta|siembra) (un |unos |)arbol(es|itos?)?$/.test(t)) return [['PLANTAR_ARBOL']];
+  if (/^(abona(lo|la|los|las)?|echale polvo de hueso|usa (el )?polvo de hueso|ponle polvo de hueso)$/.test(t)) return [['ABONAR']];
+  if ((m = /^(?:tala|corta) (\d{1,2}) arbol(?:es)?$/.exec(t))) return [['TALAR_ARBOL', m[1]]];
+  // Crafteos comunes: "hazme un pico de piedra", "craftea una mesa", "haz 4 antorchas".
+  if ((m = /^(?:haz|hazme|craftea|crafteame|fabrica|fabricame|crea|creame)(?: me)? (?:un |una |unos |unas |(\d{1,2}) )?(.+)$/.exec(t))) {
+    const cosa = m[2].replace(/ de (crafteo|trabajo|crafting)$/, '');
+    const herramienta = /^(pico|espada|hacha|pala|azada) de (madera|piedra|hierro|oro|diamante)$/.exec(cosa);
+    const MATERIAL = { madera: 'wooden', piedra: 'stone', hierro: 'iron', oro: 'golden', diamante: 'diamond' };
+    const HERRAMIENTA = { pico: 'pickaxe', espada: 'sword', hacha: 'axe', pala: 'shovel', azada: 'hoe' };
+    const nombre = herramienta ? `${MATERIAL[herramienta[2]]}_${HERRAMIENTA[herramienta[1]]}` : ALIAS_ITEMS[cosa];
+    if (nombre) return [['CRAFTEAR', nombre, m[1] || '1']];
+  }
+  if ((m = /^(?:trae|traeme|consigue|consigueme|junta|juntame|busca|buscame) (?:un poco de |algo de )?(madera|troncos|piedra|piedras|tierra|arena|carbon)$/.exec(t))) {
+    return [['PICAR', MATERIAL_ES[m[1]] || ENTREGA_ES[m[1]], '5']];
+  }
   if (/^(quedate( aqui| ahi| quiet[oa])?|quiet[oa]|esperame( aqui)?|espera( aqui)?|detente|para|alto)$/.test(t)) return [['QUIETO']];
   if (/^(duerme|a dormir|vamos a dormir|acuestate|anda a dormir)$/.test(t)) return [['DORMIR']];
   if (/^(bajate|baja|bajate del (barco|bote|caballo|vagoneta))$/.test(t)) return [['BAJAR']];
