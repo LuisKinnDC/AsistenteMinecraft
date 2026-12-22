@@ -1639,7 +1639,7 @@ class Panel:
 
     def construir_orbe(self, p):
         cab = self.cabecera_tarjeta(p, "Orbe", grande=True, descripcion=(
-            f"Una esfera de partículas que muestra cuándo {NOMBRE} escucha o habla, con lo que dice escrito debajo. "
+            f"Una luna con su anillo de estrellas que muestra cuándo {NOMBRE} escucha o habla, con lo que dice escrito debajo. "
             "Es una ventana que capturas para tu directo."))
         Boton(cab, "Probar orbe", "visibility", color_icono=C.primario, pequeno=True, comando=self.probar_orbe).pack(side="right", anchor="n")
         config = self.leer_orbe()
@@ -1709,59 +1709,85 @@ class Panel:
             chip.poner(fondo=C.alto if activo else C.contenedor, color=C.primario if activo else C.tenue)
 
     def preparar_vista_orbe(self):
-        """Esfera de Fibonacci con menos puntos que la real (el lienzo de Tk es más lento que numpy)."""
-        n = 260
-        self.vista_puntos = []
-        for i in range(n):
-            y = 1 - (i / (n - 1)) * 2
-            r = math.sqrt(max(0.0, 1 - y * y))
-            theta = math.pi * (3 - math.sqrt(5)) * i
-            self.vista_puntos.append((math.cos(theta) * r, y, math.sin(theta) * r, ((i * 0.7548776662) % 1) * 2 * math.pi,
-                                      (i * 0.5436890126) % 1, (i * 0.61803398875) % 1))
-        self.vista_items = [self.lienzo_orbe.create_oval(0, 0, 0, 0, outline="", fill=C.hundido) for _ in range(n)]
-        self.animacion = {"t": 0.0, "giro": 0.0, "nivel": 0.0, "anillo": 0.0}
+        """Granos del anillo y cráteres fijos (mismo diseño que voice_orb.py, dibujado con el lienzo de Tk)."""
+        import random
+        azar = random.Random(7)
+        self.vista_polvo = [(azar.uniform(0, 2 * math.pi), azar.gauss(1, 0.06), azar.uniform(0.7, 1.6), azar.uniform(0.45, 1.0),
+                             azar.uniform(0, 2 * math.pi)) for _ in range(110)]
+        self.vista_crateres = [(-0.35, -0.25, 0.28), (0.30, 0.10, 0.22), (0.05, 0.48, 0.18), (-0.15, 0.20, 0.12), (0.45, -0.40, 0.14)]
+        self.animacion = {"t": 0.0, "giro": 0.0, "nivel": 0.0, "fase": 0.0, "ondas": [], "proxima": 0.0}
 
     def animar_orbe(self):
-        """Vista previa: la esfera gira, se ondula al escuchar, se arremolina al hablar y se abre en anillo al conectar."""
+        """Vista previa: la luna con su anillo; escucha en cian, habla soltando ondas y, al conectar, recorre sus fases."""
         if self.pagina_actual == "orbe" and self.lienzo_orbe.winfo_ismapped():
             a, dt, estado = self.animacion, 1 / 30, self.vista_estado
             a["t"] += dt
-            t = a["t"] + 1.7
+            t = a["t"]
             meta = {"ESCUCHANDO": 0.4 + 0.32 * (0.5 - 0.5 * math.cos(t * 17)),
-                    "HABLANDO": 0.3 + 0.24 * (0.5 - 0.5 * math.cos(t * 12.4))}.get(estado, 0.0)
+                    "HABLANDO": 0.3 + 0.35 * (0.5 - 0.5 * math.cos(t * 12.4))}.get(estado, 0.0)
             a["nivel"] += (meta - a["nivel"]) * (1 - math.exp(-(14 if meta > a["nivel"] else 4) * dt))
-            a["anillo"] += ((1.0 if estado == "DESCONECTADO" else 0.0) - a["anillo"]) * (1 - math.exp(-6 * dt))
-            nivel, anillo = a["nivel"], a["anillo"]
-            giro_vel = {"NORMAL": 0.14, "ESCUCHANDO": 0.55, "HABLANDO": 0.24, "DESCONECTADO": 0.3}[estado]
-            a["giro"] += dt * giro_vel * (1 + (1.8 * nivel if estado == "ESCUCHANDO" else 0))
-            lado = int(self.lienzo_orbe.cget("width"))
-            c = lado / 2
-            radio = c * 0.62 * (1 + (0.05 * math.sin(t * 1.1) if estado == "NORMAL" else 0) + nivel * 0.08)
-            remolino = (0.35 + nivel * 0.9) if estado == "HABLANDO" else 0.0
-            cos_x, sen_x = math.cos(0.32), math.sin(0.32)
-            for item, (sx, sy, sz, semilla, tono, frac) in zip(self.vista_items, self.vista_puntos):
-                giro = a["giro"] + remolino * math.sin(sy * 2.4 + t * 1.6)
-                x1 = sx * math.cos(giro) - sz * math.sin(giro)
-                z1 = sx * math.sin(giro) + sz * math.cos(giro)
-                y1 = sy * cos_x - z1 * sen_x
-                z2 = sy * sen_x + z1 * cos_x
-                prof = (z2 + 1) / 2
-                r = radio
+            nivel = a["nivel"]
+            a["giro"] += dt * {"NORMAL": 0.35, "ESCUCHANDO": 1.0, "HABLANDO": 0.6, "DESCONECTADO": 0.15}[estado] * (1 + 0.8 * nivel)
+            a["fase"] = a["fase"] + dt * 0.9 if estado == "DESCONECTADO" else 0.0
+            lienzo = self.lienzo_orbe
+            lado = int(lienzo.cget("width"))
+            c, R = lado / 2, lado * 0.20
+            fondo = C.hundido
+            halo = "#7BD0FF" if estado == "ESCUCHANDO" else "#C7BFFF"
+            brillo = 0.55 if estado == "DESCONECTADO" else 1.0
+            lienzo.delete("all")
+            # Halo
+            for k in range(7, 0, -1):
+                r = R + k * lado * 0.018
+                fuerza = (0.4 if estado == "NORMAL" else 0.7 if estado == "ESCUCHANDO" else 0.6 if estado == "HABLANDO" else 0.2)
+                lienzo.create_oval(c - r, c - r, c + r, c + r, outline="", fill=mezclar(fondo, halo, fuerza * (8 - k) / 8 * 0.35 * (0.8 + 0.6 * nivel)))
+            # Ondas de voz
+            if estado == "HABLANDO" and nivel > 0.45 and t >= a["proxima"]:
+                a["ondas"].append(R * 1.05)
+                a["proxima"] = t + 0.32
+            vivas = []
+            for r in a["ondas"]:
+                r += dt * 0.16 * lado
+                if r < lado * 0.49 and estado == "HABLANDO":
+                    vivas.append(r)
+                    lienzo.create_oval(c - r, c - r, c + r, c + r, outline=mezclar(fondo, halo, 0.6 * (1 - (r - R) / (lado * 0.49 - R))))
+            a["ondas"] = vivas
+
+            # Anillo: se calculan los granos y se dibujan primero los de detrás de la luna.
+            granos = []
+            radio_anillo = R * 1.95 * (0.35 / 0.40 if estado == "ESCUCHANDO" else 1.0)
+            ci, si = math.cos(-0.38), math.sin(-0.38)
+            for angulo0, radio_rel, tamano, brillo_g, fase in self.vista_polvo:
+                ang = angulo0 + a["giro"]
+                r = radio_anillo * radio_rel
                 if estado == "ESCUCHANDO":
-                    r *= 1 + (0.04 + nivel * 0.22) * (0.5 + 0.5 * math.sin(sy * 4.5 - t * 6.5))
-                if estado == "HABLANDO":
-                    r *= 1 - (0.18 + nivel * 0.4) * (0.5 + 0.5 * math.sin(semilla * 3 - t * 3.4)) ** 2
-                persp = 0.65 + prof * 0.45
-                x, y = c + x1 * r * persp, c + y1 * r * persp
-                if anillo > 0.01:
-                    ang = frac * 2 * math.pi + t * 0.7
-                    ra = c * (0.58 + 0.13 * tono)
-                    x += (c + math.cos(ang) * ra - x) * anillo
-                    y += (c + math.sin(ang) * ra - y) * anillo
-                d = (0.6 + prof * 1.5) * 0.75 * ESCALA
-                color = mezclar(mezclar("#f0abfc", "#818cf8", tono), C.hundido, 1 - (0.12 + prof * prof * 0.78))
-                self.lienzo_orbe.coords(item, x - d, y - d, x + d, y + d)
-                self.lienzo_orbe.itemconfigure(item, fill=color)
+                    r *= 1 + 0.07 * (0.3 + nivel) * math.sin(3 * ang - t * 5 + fase)
+                ex, ey = math.cos(ang) * r, math.sin(ang) * r * 0.30
+                x, y = c + ex * ci - ey * si, c + ex * si + ey * ci
+                delante = math.sin(ang) > 0
+                mezcla = 0.5 + 0.5 * math.sin(ang + fase)
+                color = mezclar(mezclar("#7BD0FF", "#C7BFFF", mezcla), fondo, 1 - brillo_g * (0.55 + 0.45 * delante) * brillo)
+                granos.append((delante, x, y, tamano * (0.8 + 0.4 * delante) * ESCALA, color))
+            for delante, x, y, d, color in granos:
+                if not delante:
+                    lienzo.create_oval(x - d, y - d, x + d, y + d, outline="", fill=color)
+
+            # Luna: cara oscura, parte iluminada (semicírculo + elipse, según la fase) y cráteres.
+            clara = mezclar("#ECE8FF", fondo, 1 - 0.95 * brillo)
+            oscura = mezclar("#3a3460", fondo, 0.3)
+            lienzo.create_oval(c - R, c - R, c + R, c + R, fill=oscura, outline="")
+            k = math.cos(0.75 + a["fase"])  # 1 = llena, -1 = nueva
+            lado_luz = 1 if math.sin(0.75 + a["fase"]) >= 0 else -1
+            lienzo.create_arc(c - R, c - R, c + R, c + R, start=-90 if lado_luz > 0 else 90, extent=180, fill=clara, outline="",
+                              style="pieslice")
+            elipse = abs(k) * R
+            lienzo.create_oval(c - elipse, c - R, c + elipse, c + R, fill=clara if k > 0 else oscura, outline="")
+            for cx, cy, cr in self.vista_crateres:
+                x, y, r = c + cx * R, c + cy * R, cr * R
+                lienzo.create_oval(x - r, y - r, x + r, y + r, fill=mezclar(clara, oscura, 0.28), outline="")
+            for delante, x, y, d, color in granos:
+                if delante:
+                    lienzo.create_oval(x - d, y - d, x + d, y + d, outline="", fill=color)
         self.raiz.after(33, self.animar_orbe)
 
     def leer_orbe(self):

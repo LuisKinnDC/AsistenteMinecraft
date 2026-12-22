@@ -1029,6 +1029,8 @@ const sistemaAccion = () =>
   'DORMIR -> duerme en una cama cercana (solo de noche)\n' +
   'RECUPERAR -> vuelve a donde murió a recoger sus cosas\n' +
   'RECORDAR:dato -> guarda un dato duradero en tu memoria\n' +
+  'SEMBRAR:semilla:cantidad -> ara con azada (la fabrica si no tiene) y siembra cerca del agua (wheat_seeds, carrot, potato, beetroot_seeds; vacío = la que lleve)\n' +
+  'COSECHAR -> recoge los cultivos maduros de alrededor y los vuelve a sembrar\n' +
   'SEGUIR -> sigue al jugador; QUIETO -> se detiene y espera\n' +
   'Reglas: respeta la cantidad exacta pedida. Si te pide hacer algo, SIEMPRE incluye las acciones: no basta con decir que lo harás. ' +
   'Que te falten materiales NO es motivo para negarte: CRAFTEAR y CONSEGUIR los consiguen solos (explorando si hace falta). ' +
@@ -1042,6 +1044,8 @@ const sistemaAccion = () =>
   '"recoge tu cama" -> {"decir": "¡Ya la quito!", "acciones": ["PICAR:bed:1"]}\n' +
   `"equípate la espada" -> {"decir": "¡${g('Lista', 'Listo')} para pelear!", "acciones": ["EQUIPAR:sword"]}\n` +
   '"súbete al barco" -> {"decir": "¡Allá voy!", "acciones": ["MONTAR:boat"]}\n' +
+  '"siembra trigo" -> {"decir": "¡A sembrar!", "acciones": ["SEMBRAR:wheat_seeds"]}\n' +
+  '"cosecha las zanahorias" -> {"decir": "¡Voy a la huerta!", "acciones": ["COSECHAR"]}\n' +
   '"¿qué tal estás?" -> {"decir": "¡Genial, con ganas de aventura!", "acciones": []}';
 
 /** Lee la respuesta de la ruta de acciones: JSON si se puede; si no, etiquetas [ACCION:...] en el texto. */
@@ -1075,7 +1079,9 @@ const PALABRAS_ACCION = [
   'entrega\\w*', 'pasame', 'recoge\\w*', 'junta\\w*', 'trae\\w*', 'consigue\\w*', 'coloca\\w*', 'pon', 'ven', 'vente', 'ir a', 'ir al',
   've a', 've al', 'vamos a', 'vamos al', 'regresa\\w*', 'vuelve\\w*', 'vete',
   'equipa\\w*', 'ponte', 'agarra\\w*', 'quita\\w*', 'heno', 'pacas?',
-  'sube\\w*', 'subete', 'monta\\w*', 'baja\\w*', 'bajate', 'barcos?', 'botes?', 'balsa', 'vagoneta', 'caballo'
+  'sube\\w*', 'subete', 'monta\\w*', 'baja\\w*', 'bajate', 'barcos?', 'botes?', 'balsa', 'vagoneta', 'caballo',
+  'siembr\\w*', 'sembr\\w*', 'planta\\w*', 'cosech\\w*', 'cultiv\\w*', 'granja\\w*', 'huerto', 'huerta', 'arar\\w*', 'semillas?',
+  'trigo', 'zanahorias?', 'papas?', 'patatas?', 'remolachas?'
 ];
 const REGEX_ACCION = new RegExp(`\\b(?:${PALABRAS_ACCION.join('|')})\\b`);
 
@@ -1229,6 +1235,8 @@ function planLocal(textoOriginal) {
   if (/\b(subete|sube\w*|monta\w*)\b/.test(t)) return '¡Allá voy! [ACCION:MONTAR]';
   const herramienta = /\b(?:equipa\w*|ponte|agarra\w*)\b.*\b(espada|pico|hacha|pala|azada|escudo|arco|ballesta|antorcha)\b/.exec(t);
   if (herramienta) return `¡Vale! [ACCION:EQUIPAR:${herramienta[1]}]`;
+  if (/\b(cosech\w*)\b/.test(t)) return '¡A cosechar! [ACCION:COSECHAR]';
+  if (/\b(siembr\w*|sembr\w*|planta\w*)\b/.test(t)) return '¡A sembrar! [ACCION:SEMBRAR]';
   if (/\b(dame|darme|entrega\w*|pasame)\b/.test(t)) return '¡Toma! [ACCION:DAR]';
   const ir = /\b(?:ve|ir|vete|regresa|vuelve|vamos) a(?:l| la)?\s+(\w+)/.exec(t);
   if (ir) return `¡En camino! [ACCION:IR_A:${ir[1]}]`;
@@ -1558,7 +1566,8 @@ const NOMBRES_ES = {
   zombie: 'zombi', skeleton: 'esqueleto', spider: 'araña', cave_spider: 'araña de cueva', witch: 'bruja', drowned: 'ahogado', husk: 'zombi momificado',
   wooden: 'madera', iron: 'hierro', golden: 'oro', diamond: 'diamante', netherite: 'netherita',
   shield: 'escudo', leather: 'cuero', feather: 'plumas', white_wool: 'lana blanca', book: 'libros', paper: 'papel',
-  hay_block: 'pacas de heno', wheat: 'trigo', minecart: 'vagoneta', horse: 'caballo', bow: 'arco', crossbow: 'ballesta',
+  hay_block: 'pacas de heno', wheat: 'trigo', wheat_seeds: 'semillas de trigo', carrot: 'zanahorias', potato: 'papas',
+  beetroot_seeds: 'semillas de remolacha', pumpkin_seeds: 'semillas de calabaza', melon_seeds: 'semillas de sandía', wooden_hoe: 'azada de madera', minecart: 'vagoneta', horse: 'caballo', bow: 'arco', crossbow: 'ballesta',
   sugar_cane: 'caña de azúcar', shears: 'tijeras', bookshelf: 'estantería', rabbit_hide: 'piel de conejo', bucket: 'cubo', water_bucket: 'cubo de agua', sword: 'espada', pickaxe: 'pico', axe: 'hacha', shovel: 'pala', hoe: 'azada'
 };
 
@@ -2597,7 +2606,7 @@ function destinoEquipo(nombre) {
 }
 
 /** Se pone en la mano (o en su sitio, si es armadura o escudo) lo que le piden. "sword" = la mejor espada que lleve. */
-async function equiparPedido(pedido, t) {
+async function equiparPedido(pedido, t, { callada = false } = {}) {
   await esperarCalma(t);
   const limpio = normalizar(pedido || '').replace('minecraft:', '').trim().replace(/\s+/g, '_');
   const tipo = HERRAMIENTA_ES[limpio] || limpio;
@@ -2627,9 +2636,171 @@ async function equiparPedido(pedido, t) {
     decir(`No pude equiparme ${enEspanol(item.name)}.`);
     return false;
   }
+  if (callada) return true;
   registrarAccion(`Se equipó ${enEspanol(item.name)}`);
   decir(destino === 'hand' ? `Ya tengo ${enEspanol(item.name)} en la mano.` : `Listo, ya llevo ${enEspanol(item.name)}.`);
   return true;
+}
+
+// ------------------------------------------------------------------ Cultivos
+// Semilla (objeto) -> planta que crece en la tierra de cultivo, y la edad a la que está madura.
+const SEMILLAS = {
+  wheat_seeds: 'wheat', carrot: 'carrots', potato: 'potatoes', beetroot_seeds: 'beetroots',
+  pumpkin_seeds: 'pumpkin_stem', melon_seeds: 'melon_stem'
+};
+const MADURO = { wheat: 7, carrots: 7, potatoes: 7, beetroots: 3 };
+const SEMILLA_DE = { wheat: 'wheat_seeds', carrots: 'carrot', potatoes: 'potato', beetroots: 'beetroot_seeds' };
+const ALIAS_SEMILLAS = {
+  trigo: 'wheat_seeds', semilla: 'wheat_seeds', semillas: 'wheat_seeds', seeds: 'wheat_seeds', wheat: 'wheat_seeds',
+  semillas_de_trigo: 'wheat_seeds', zanahoria: 'carrot', zanahorias: 'carrot', carrots: 'carrot', papa: 'potato', papas: 'potato',
+  patata: 'potato', patatas: 'potato', potatoes: 'potato', remolacha: 'beetroot_seeds', remolachas: 'beetroot_seeds',
+  beetroot: 'beetroot_seeds', calabaza: 'pumpkin_seeds', sandia: 'melon_seeds', melon: 'melon_seeds'
+};
+const TIERRA_ARABLE = ['dirt', 'grass_block', 'dirt_path'];
+const ESTORBA_ENCIMA = /^(short_grass|grass|fern|dandelion|poppy|.*_tulip|oxeye_daisy|azure_bluet|cornflower|allium)$/;
+
+/** Qué semilla usar: la pedida (en español o inglés) o, si no dice, la que más lleve. */
+function elegirSemilla(pedido) {
+  const limpio = normalizar(pedido || '').replace('minecraft:', '').replace(/\s+/g, '_');
+  const exacta = SEMILLAS[limpio] ? limpio : ALIAS_SEMILLAS[limpio];
+  if (exacta) return exacta;
+  return Object.keys(SEMILLAS).filter((s) => contar(s) > 0).sort((a, b) => contar(b) - contar(a))[0] || 'wheat_seeds';
+}
+
+/** Sin semillas de trigo: se consiguen rompiendo hierba (sueltan semillas a veces). */
+async function semillasDeHierba(cuantas, t) {
+  const ids = idsDeBloques('short_grass', 'grass', 'tall_grass', 'fern');
+  for (let intento = 0; intento < 40 && contar('wheat_seeds') < cuantas; intento++) {
+    await esperarCalma(t);
+    const hierba = bot.findBlock({ matching: ids, maxDistance: 24 });
+    if (!hierba) break;
+    try {
+      await irHasta(new GoalAlcanzar(hierba.position, bot.world), t, { limiteMs: 12_000, intentos: 1 });
+      await bot.dig(hierba, true);
+    } catch (err) {
+      verificar(t);
+    }
+    if (intento % 4 === 3) await recogerItems(t, 8);
+  }
+  await recogerItems(t, 8);
+  return contar('wheat_seeds');
+}
+
+/**
+ * Dónde sembrar: primero tierra de cultivo vacía; luego tierra o césped con aire encima, mejor cerca del agua
+ * (a 4 bloques el cultivo crece más rápido y la tierra no se seca). Siempre cerca de donde está.
+ */
+function buscarParcelas(cuantas) {
+  const yo = bot.entity.position;
+  const agua = bot.findBlocks({ matching: idsDeBloques('water'), maxDistance: 12, count: 80 });
+  const cercaDelAgua = (p) => agua.some((a) => Math.abs(a.y - p.y) <= 1 && Math.max(Math.abs(a.x - p.x), Math.abs(a.z - p.z)) <= 4);
+  const jugador = entidadJugador()?.position.floored();
+  const candidatos = bot.findBlocks({ matching: idsDeBloques('farmland', ...TIERRA_ARABLE), maxDistance: 10, count: 500 })
+    .filter((p) => {
+      const encima = bot.blockAt(p.offset(0, 1, 0));
+      if (!encima || !(encima.name === 'air' || ESTORBA_ENCIMA.test(encima.name))) return false;
+      if (bot.blockAt(p.offset(0, 2, 0))?.boundingBox === 'block') return false;
+      const pie = yo.floored();
+      if (p.x === pie.x && p.z === pie.z) return false; // donde ella está parada
+      if (jugador && p.x === jugador.x && p.z === jugador.z) return false;
+      return true;
+    })
+    .map((p) => {
+      const cultivo = bot.blockAt(p).name === 'farmland';
+      const mojada = cercaDelAgua(p);
+      return { p, puntos: (cultivo ? 0 : 100) + (mojada ? 0 : 40) + p.distanceTo(yo) };
+    })
+    .sort((a, b) => a.puntos - b.puntos);
+  return candidatos.slice(0, cuantas).map((c) => c.p);
+}
+
+async function sembrar(pedido, cantidad, t) {
+  const semilla = elegirSemilla(pedido);
+  const planta = SEMILLAS[semilla];
+  const quiero = Math.min(cantidad || 16, MAX_POR_ORDEN);
+  if (contar(semilla) === 0 && buscarCofre()) await sacarDelCofre((i) => i.name === semilla, quiero, t).catch(() => 0);
+  if (contar(semilla) === 0 && semilla === 'wheat_seeds') {
+    decir('No llevo semillas, voy a buscar entre la hierba.');
+    await semillasDeHierba(Math.min(quiero, 8), t);
+  }
+  if (contar(semilla) === 0) {
+    decir(`No tengo ${enEspanol(semilla)} para sembrar.`);
+    return 0;
+  }
+  const parcelas = buscarParcelas(Math.min(quiero, contar(semilla)));
+  if (parcelas.length === 0) {
+    decir('Aquí no hay tierra donde sembrar. Llévame a un sitio con tierra o césped.');
+    return 0;
+  }
+  // Arar hace falta si alguna parcela no es tierra de cultivo todavía.
+  const hayQueArar = parcelas.some((p) => bot.blockAt(p).name !== 'farmland');
+  const tieneAzada = () => bot.inventory.items().some((i) => /_hoe$/.test(i.name));
+  if (hayQueArar && !tieneAzada()) await fabricar('wooden_hoe', 1, t).catch(() => false);
+
+  let plantados = 0;
+  for (const pos of parcelas) {
+    await esperarCalma(t);
+    if (contar(semilla) === 0) break;
+    try {
+      await irHasta(new GoalAlcanzar(pos, bot.world), t, { limiteMs: 15_000, intentos: 1 });
+      const encima = bot.blockAt(pos.offset(0, 1, 0));
+      if (encima && ESTORBA_ENCIMA.test(encima.name)) await bot.dig(encima, true); // la hierba no deja arar
+      let suelo = bot.blockAt(pos);
+      if (suelo.name !== 'farmland') {
+        if (!tieneAzada()) continue;
+        await equiparPedido('hoe', t, { callada: true });
+        await bot.activateBlock(suelo, new Vec3(0, 1, 0));
+        await dormir(300);
+        suelo = bot.blockAt(pos);
+        if (suelo.name !== 'farmland') continue;
+      }
+      await bot.equip(bot.inventory.items().find((i) => i.name === semilla), 'hand');
+      await bot.placeBlock(suelo, new Vec3(0, 1, 0)).catch(() => {}); // se comprueba en el mundo, no en la promesa
+      await dormir(250);
+      if (bot.blockAt(pos.offset(0, 1, 0))?.name === planta) plantados++;
+    } catch (err) {
+      verificar(t);
+      console.log(`[Sembrar] ${pos}: ${err.message}`);
+    }
+  }
+  if (plantados > 0) registrarAccion(`Sembró ${plantados} de ${enEspanol(semilla)}`);
+  return plantados;
+}
+
+/** Recoge lo que está maduro a su alrededor y vuelve a plantar en el mismo sitio. */
+async function cosechar(t) {
+  const maduros = bot.findBlocks({
+    matching: (b) => MADURO[b.name] !== undefined && Number(b.getProperties().age) >= MADURO[b.name],
+    useExtraInfo: true, maxDistance: 24, count: 64
+  }).sort((a, b) => a.distanceTo(bot.entity.position) - b.distanceTo(bot.entity.position));
+  let cosechados = 0;
+  let replantados = 0;
+  for (const pos of maduros) {
+    await esperarCalma(t);
+    const cultivo = bot.blockAt(pos);
+    if (!cultivo || MADURO[cultivo.name] === undefined) continue;
+    try {
+      await irHasta(new GoalAlcanzar(pos, bot.world), t, { limiteMs: 15_000, intentos: 1 });
+      await bot.dig(cultivo, true);
+      cosechados++;
+      await dormir(250);
+      const semilla = SEMILLA_DE[cultivo.name];
+      const suelo = bot.blockAt(pos.offset(0, -1, 0));
+      if (semilla && contar(semilla) > 0 && suelo?.name === 'farmland') {
+        await bot.equip(bot.inventory.items().find((i) => i.name === semilla), 'hand');
+        await bot.placeBlock(suelo, new Vec3(0, 1, 0)).catch(() => {});
+        await dormir(200);
+        if (bot.blockAt(pos)?.name === cultivo.name) replantados++;
+      }
+    } catch (err) {
+      verificar(t);
+      console.log(`[Cosechar] ${pos}: ${err.message}`);
+    }
+    if (cosechados % 6 === 0) await recogerItems(t, 8);
+  }
+  await recogerItems(t, 10);
+  if (cosechados > 0) registrarAccion(`Cosechó ${cosechados} cultivos y replantó ${replantados}`);
+  return { cosechados, replantados };
 }
 
 // ------------------------------------------------- Barcos, vagonetas y monturas
@@ -2793,6 +2964,18 @@ async function ejecutarAccion([tipo, arg1, arg2], t) {
     }
     case 'EQUIPAR':
       return equiparPedido(arg1, t);
+    case 'SEMBRAR': {
+      const plantados = await sembrar(arg1, arg2 ? leerCantidad(arg2, 16) : undefined, t);
+      if (plantados > 0) decir(`¡Listo! Sembré ${plantados} de ${enEspanol(elegirSemilla(arg1))}.`);
+      return plantados > 0;
+    }
+    case 'COSECHAR': {
+      const { cosechados, replantados } = await cosechar(t);
+      decir(cosechados > 0
+        ? `¡Cosecha lista! Recogí ${cosechados}${replantados ? ` y volví a sembrar ${replantados}` : ''}.`
+        : 'Todavía no hay nada maduro para cosechar.');
+      return cosechados > 0;
+    }
     case 'MONTAR':
       return montar(arg1, t);
     case 'BAJAR':

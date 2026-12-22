@@ -1,4 +1,4 @@
-"""Luna AI - Orbe de voz: esfera de partículas flotante con los subtítulos debajo, encima de Minecraft.
+"""Luna AI - Orbe de voz: una luna con anillo de polvo estelar, con los subtítulos debajo, encima de Minecraft.
 
   Click izquierdo + arrastrar : mover (recuerda la posición)
   Click derecho               : menú (subtítulos, tamaño, fondo, cerrar)
@@ -6,25 +6,12 @@
 Para el directo, captura esta ventana ("Luna Orbe") con "Captura de ventana" en TikTok LIVE Studio u OBS.
 Por defecto el fondo es transparente en tu pantalla; en la captura sale negro (quítalo con el filtro "Color key"
 o déjalo como tarjeta oscura). También hay fondo "oscuro" y "verde" (chroma key): clic derecho > Fondo, o la pestaña
-Orbe del panel. Con el fondo transparente, para arrastrarlo pincha sobre los puntos o sobre los subtítulos.
+Orbe del panel. Con el fondo transparente, para arrastrarlo pincha sobre la luna, el anillo o los subtítulos.
 El orbe nunca toma el foco: Minecraft lo conserva aunque el orbe aparezca o lo arrastres.
 
 Minecraft debe estar en modo ventana o pantalla completa sin bordes.
 
-La esfera es una adaptación a Python de "Particles Orb", de VoiceOrbs (https://github.com/amunozdev/voiceorbs).
-Copyright (c) 2026 Alexis Munoz, licencia MIT:
-
-  Permission is hereby granted, free of charge, to any person obtaining a copy of this software
-  and associated documentation files (the "Software"), to deal in the Software without
-  restriction, including without limitation the rights to use, copy, modify, merge, publish,
-  distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
-  Software is furnished to do so, subject to the following conditions: The above copyright notice
-  and this permission notice shall be included in all copies or substantial portions of the
-  Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
-  INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE
-  AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-  DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+Diseño y código propios de Luna AI (no usa librerías de orbes ni código de terceros).
 """
 
 import asyncio
@@ -61,25 +48,26 @@ ALTO_TEXTO = 0.5    # alto de la zona de subtítulos respecto a la esfera
 FPS = 40
 OCULTAR_TEXTO_S = 6.0
 
-# Colores de la esfera (los de VoiceOrbs: lila -> índigo) y los de alerta.
-COLOR_DESDE, COLOR_HASTA = (240, 171, 252), (129, 140, 248)
-ALERTA_DESDE, ALERTA_HASTA = (251, 113, 133), (244, 63, 94)
+# Colores del orbe: plata lunar, lavanda y cian (los del panel) y rojo para la alerta.
+LUNA_CLARA, LUNA_OSCURA = (236, 232, 255), (92, 84, 140)
+LAVANDA, CIAN, ROJO = (199, 191, 255), (123, 208, 255), (251, 113, 133)
+DOS_PI = math.pi * 2
 
-# Parámetros de cada estado (los de "Particles Orb"). Nuestros estados -> los del orbe:
-# NORMAL = idle, ESCUCHANDO = listening, HABLANDO = speaking, ALERTA = error, DESCONECTADO = connecting (anillo).
-NOMBRES = ("spin", "breathe", "drift", "ripple", "swell", "flow", "swirl", "pulse", "pulse_rate", "ring", "jitter", "shake", "alpha")
+# Por estado: giro del anillo, radio del anillo, ondulación del anillo, brillo del halo, fases de la luna,
+# ondas de voz, temblor, tinte rojo, tinte cian y brillo general.
+NOMBRES = ("giro", "radio_anillo", "ondula", "halo", "fases", "ondas", "temblor", "rojo", "cian", "brillo")
 PARAMETROS = {
-    "NORMAL": (0.14, 0.05, 1, 0, 0.04, 0, 0, 0, 1, 0, 0, 0, 0.72),
-    "ESCUCHANDO": (0.55, 0.012, 0, 1, 0.12, 0, 0, 0, 1, 0, 0, 0, 0.92),
-    "HABLANDO": (0.24, 0.01, 0, 0, 0.06, 1, 1, 0, 1, 0, 0.6, 0, 0.94),
-    "ALERTA": (0.08, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0.7, 1, 0.85),
-    "DESCONECTADO": (0.3, 0.02, 0.2, 0, 0, 0, 0, 0.06, 0.5, 1, 0, 0, 0.8),
+    "NORMAL": (0.35, 0.40, 0.0, 0.40, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+    "ESCUCHANDO": (1.0, 0.35, 1.0, 0.70, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0),
+    "HABLANDO": (0.6, 0.41, 0.3, 0.60, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+    "ALERTA": (1.6, 0.40, 0.4, 0.60, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0),
+    "DESCONECTADO": (0.15, 0.40, 0.0, 0.20, 1.0, 0.0, 0.0, 0.0, 0.0, 0.55),
 }
 VELOCIDAD_CAMBIO = 6  # rapidez con que se mezcla un estado con el siguiente
-
-N = 720
-ANGULO_X = 0.32
-DOS_PI = math.pi * 2
+RADIO_LUNA = 0.20     # en fracción del lado del orbe
+INCLINACION = -0.38   # el anillo se ve inclinado, como el de Saturno
+APLASTADO = 0.30      # y en perspectiva (elipse)
+POLVO = 170           # granos de polvo estelar en el anillo
 
 
 def acercar(actual, meta, ritmo, dt):
@@ -90,45 +78,101 @@ def onda(x):
     return 0.5 - 0.5 * math.cos(x)
 
 
-class Particulas:
-    """Esfera de 720 puntos (espiral de Fibonacci) que gira, respira y reacciona a la voz.
+def suave(x):
+    """Curva en S entre 0 y 1."""
+    x = np.clip(x, 0, 1)
+    return x * x * (3 - 2 * x)
 
-    Devuelve cada cuadro como luz (RGB premultiplicada) y opacidad, con mezcla aditiva como el original.
+
+class OrbeLuna:
+    """La luna de Luna: esfera con cráteres iluminada de lado, halo, anillo de polvo estelar en órbita y ondas al hablar.
+
+    Devuelve cada cuadro como luz (RGB premultiplicada) y opacidad.
     """
 
     def __init__(self):
-        i = np.arange(N, dtype=np.float32)
-        y = 1 - (i / (N - 1)) * 2
-        r = np.sqrt(1 - y * y)
-        theta = math.pi * (3 - math.sqrt(5)) * i
-        self.sx, self.sy, self.sz = np.cos(theta) * r, y, np.sin(theta) * r
-        self.anillo = (i * 0.61803398875) % 1
-        self.semilla = ((i * 0.7548776662) % 1) * DOS_PI
-        self.tono = ((i * 0.5436890126) % 1)
-        tono_cubeta = (np.minimum(5, np.floor(self.tono * 6)) + 0.5) / 6  # 6 tonos, como el original
-        self.mezcla_tono = tono_cubeta[:, None].astype(np.float32)
+        azar = np.random.default_rng(7)  # siempre el mismo dibujo
+        self.polvo_angulo = azar.uniform(0, DOS_PI, POLVO).astype(np.float32)
+        self.polvo_radio = azar.normal(1, 0.06, POLVO).astype(np.float32)
+        self.polvo_tamano = azar.uniform(0.7, 1.6, POLVO).astype(np.float32)
+        self.polvo_brillo = azar.uniform(0.45, 1.0, POLVO).astype(np.float32)
+        self.polvo_fase = azar.uniform(0, DOS_PI, POLVO).astype(np.float32)
+        # Cráteres: (x, y, radio, profundidad) en coordenadas del disco (-1..1).
+        self.crateres = [(-0.35, -0.25, 0.28, 0.35), (0.30, 0.10, 0.22, 0.30), (0.05, 0.48, 0.18, 0.28), (-0.15, 0.20, 0.12, 0.25),
+                         (0.45, -0.40, 0.14, 0.22), (-0.55, 0.35, 0.10, 0.2), (0.15, -0.55, 0.09, 0.2), (0.60, 0.40, 0.08, 0.18)]
         self.tabla = {e: np.array(v, dtype=np.float64) for e, v in PARAMETROS.items()}
         self.pesos = {e: float(e == "DESCONECTADO") for e in PARAMETROS}
-        self.reloj = self.reloj_pulso = self.giro = self.fase_anillo = self.nivel = 0.0
+        self.reloj = self.giro = self.fase_luna = self.nivel = 0.0
+        self.ondas = []  # radios (en fracción del lado) de las ondas de voz que se expanden
+        self.proxima_onda = 0.0
+        self.color_halo = LAVANDA
 
     def redimensionar(self, lado, escala):
-        self.lado = lado
-        self.escala = escala
-        k = max(2, math.ceil(2.4 * escala) + 1)
+        self.lado, self.escala = lado, escala
+        c = (lado - 1) / 2
+        y, x = np.mgrid[0:lado, 0:lado].astype(np.float32)
+        self.u, self.v = (x - c) / lado, (y - c) / lado
+        self.dist = np.hypot(self.u, self.v)
+        self.px = 1 / lado
+        # Esfera: normal de cada píxel del disco y textura de cráteres (fija, calculada una vez).
+        nx, ny = self.u / RADIO_LUNA, self.v / RADIO_LUNA
+        r2 = nx * nx + ny * ny
+        self.nx, self.ny, self.nz = nx, ny, np.sqrt(np.clip(1 - r2, 0, 1))
+        textura = np.ones_like(nx)
+        for cx, cy, cr, hondo in self.crateres:
+            d = np.hypot(nx - cx, ny - cy) / cr
+            textura -= hondo * np.exp(-(d ** 4)) * (1 - 0.6 * np.clip(d, 0, 1))   # hueco
+            textura += 0.12 * hondo * np.exp(-((d - 1.05) / 0.18) ** 2)            # borde iluminado
+        manchas = 0.18 * np.exp(-(((nx + 0.2) / 0.55) ** 2 + ((ny - 0.05) / 0.4) ** 2))  # "mares" oscuros
+        self.textura = np.clip(textura - manchas, 0.35, 1.15)
+        self.disco = np.clip((RADIO_LUNA - self.dist) / self.px + 0.5, 0, 1)  # borde suavizado
+        self.halo_base = np.exp(-np.maximum(self.dist - RADIO_LUNA, 0) / 0.055) * (1 - self.disco)
+        k = max(2, math.ceil(2 * escala) + 1)
         oy, ox = np.mgrid[-k:k + 1, -k:k + 1]
         self.desp_x, self.desp_y = ox.ravel(), oy.ravel()
-        centro = lado / 2
-        yy, xx = np.mgrid[0:lado, 0:lado]
-        # Casi invisible, pero con opacidad > 0 dentro del círculo: así se puede agarrar con el ratón.
-        self.agarre = np.where(np.hypot(xx - centro, yy - centro) < centro * 0.8, 2 / 255, 0).astype(np.float32)
+        # Casi invisible, pero con opacidad dentro del orbe: así se puede agarrar (con fondo opaco).
+        self.agarre = np.where(self.dist < 0.42, 2 / 255, 0).astype(np.float32)
 
     @staticmethod
     def energia(estado, t):
+        """Nivel de "voz" simulado: el orbe no oye el audio, así que imita el ritmo de quien habla o escucha."""
         if estado == "ESCUCHANDO":
             return 0.4 + 0.32 * onda(t * 17) + 0.18 * onda(t * 8.2 + 3)
         if estado == "HABLANDO":
-            return 0.3 + 0.24 * onda(t * 12.4) + 0.16 * onda(t * 6 + 1.2)
+            return 0.3 + 0.35 * onda(t * 12.4) + 0.2 * onda(t * 6 + 1.2)
         return 0.0
+
+    def _polvo(self, p, t, radio_anillo, ondula, luz, opacidad, lado):
+        """Granos del anillo: los de detrás de la luna se tapan; los de delante, no."""
+        angulo = self.polvo_angulo + self.giro
+        r = radio_anillo * self.polvo_radio
+        if ondula > 0.01:
+            r = r * (1 + 0.07 * ondula * (0.3 + self.nivel) * np.sin(3 * angulo - t * 5 + self.polvo_fase))
+        ex, ey = np.cos(angulo) * r, np.sin(angulo) * r * APLASTADO
+        ci, si = math.cos(INCLINACION), math.sin(INCLINACION)
+        x, y = ex * ci - ey * si, ex * si + ey * ci
+        delante = np.sin(angulo) > 0
+        tapado = (~delante) & (np.hypot(x, y) < RADIO_LUNA * 0.98)
+        brillo = self.polvo_brillo * (0.55 + 0.45 * delante) * (0.75 + 0.25 * np.sin(t * 3 + self.polvo_fase))
+        brillo = np.where(tapado, 0, brillo) * p["brillo"]
+        cx, cy = (x + 0.5) * lado - 0.5, (y + 0.5) * lado - 0.5
+        radio_punto = self.polvo_tamano * self.escala * (0.8 + 0.4 * delante)
+        celda_x = np.floor(cx).astype(np.int32)[:, None] + self.desp_x
+        celda_y = np.floor(cy).astype(np.int32)[:, None] + self.desp_y
+        distancia = np.hypot(celda_x + 0.5 - cx[:, None], celda_y + 0.5 - cy[:, None])
+        cobertura = np.clip(radio_punto[:, None] - distancia + 0.5, 0, 1) * brillo[:, None]
+        dentro = (celda_x >= 0) & (celda_x < lado) & (celda_y >= 0) & (celda_y < lado) & (cobertura > 0)
+        indice = (celda_y * lado + celda_x)[dentro]
+        peso = cobertura[dentro]
+        de_quien = np.nonzero(dentro)[0]
+        # Color de cada grano: del cian al lavanda según su posición en la órbita (o al rojo en alerta).
+        mezcla = (0.5 + 0.5 * np.sin(angulo + self.polvo_fase))[de_quien, None]
+        base = np.array(CIAN, np.float32) / 255 * (1 - mezcla) + np.array(LAVANDA, np.float32) / 255 * mezcla
+        base = base * (1 - p["rojo"]) + np.array(ROJO, np.float32) / 255 * p["rojo"]
+        total = lado * lado
+        opacidad += np.bincount(indice, weights=peso, minlength=total).reshape(lado, lado)
+        for c in range(3):
+            luz[..., c] += np.bincount(indice, weights=peso * base[:, c], minlength=total).reshape(lado, lado)
 
     def dibujar(self, estado, dt):
         for e in self.pesos:
@@ -139,100 +183,66 @@ class Particulas:
         p = dict(zip(NOMBRES, sum(self.pesos[e] * self.tabla[e] for e in self.pesos).tolist()))
         meta = sum(w * self.energia(e, self.reloj) for e, w in self.pesos.items())
         self.nivel = acercar(self.nivel, meta, 14 if meta > self.nivel else 4, dt)
-        nivel = self.nivel
-
         self.reloj += dt
-        self.reloj_pulso += dt * p["pulse_rate"]
-        self.giro += dt * p["spin"] * (1 + p["ripple"] * nivel * 1.8)
-        self.fase_anillo = (self.fase_anillo + dt * 0.7) % DOS_PI
-        t, pt = self.reloj + 1.7, self.reloj_pulso + 1.7
-        lado, esc = self.lado, self.escala
-        centro = lado / 2
-        pequeno = min(1, lado / esc / 140)
-        escala_punto = (0.55 + 0.45 * pequeno) * esc
-        escala_alfa = pequeno * pequeno
-        radio_base = centro * 0.62
+        t, lado, nivel = self.reloj, self.lado, self.nivel
+        self.giro += dt * p["giro"] * (1 + 0.8 * nivel)
+        self.fase_luna += dt * 0.9 * p["fases"]
 
-        latido = math.sin(pt * 2.6) * 0.5 + 0.5
-        contraccion = p["pulse"] * (0.06 + 0.12 * latido ** 3)
-        radio = radio_base * (1 + p["breathe"] * math.sin(t * 1.1) + nivel * p["swell"] - contraccion)
-        temblor = p["shake"] * radio * 0.05
-        temblor_x = temblor * (math.sin(t * 26) + 0.5 * math.sin(t * 15.7))
-        temblor_y = temblor * (math.cos(t * 22.5) + 0.5 * math.sin(t * 13.1))
-        deriva = p["drift"] * radio * 0.055
-        agitacion = p["jitter"] * radio * (0.012 + nivel * 0.07)
-        ondulacion = p["ripple"] * (0.04 + nivel * 0.22)
-        pulso = p["pulse"] * 0.16 * (0.4 + 0.6 * latido)
-        flujo = p["flow"] * (0.18 + nivel * 0.4)
-        remolino = p["swirl"] * (0.35 + nivel * 0.9)
-        peso_anillo = min(1.0, max(0.0, p["ring"]))
-        respiro_anillo = 1 + p["pulse"] * 0.4 * math.sin(pt * 2.6)
+        # Color del halo: lavanda; cian al escuchar; rojo en alerta.
+        color = np.array(LAVANDA, np.float32)
+        color = color * (1 - p["cian"]) + np.array(CIAN, np.float32) * p["cian"]
+        color = color * (1 - p["rojo"]) + np.array(ROJO, np.float32) * p["rojo"]
+        self.color_halo = tuple(int(c) for c in color)
+        color = color / 255
 
-        sx, sy, sz, semilla = self.sx, self.sy, self.sz, self.semilla
-        giro = self.giro + remolino * np.sin(sy * 2.4 + t * 1.6) if remolino > 0.002 else self.giro
-        cos_y, sen_y = np.cos(giro), np.sin(giro)
-        x1 = sx * cos_y - sz * sen_y
-        z1 = sx * sen_y + sz * cos_y
-        y1 = sy * math.cos(ANGULO_X) - z1 * math.sin(ANGULO_X)
-        z2 = sy * math.sin(ANGULO_X) + z1 * math.cos(ANGULO_X)
-        profundidad = (z2 + 1) / 2
-        perspectiva = 0.65 + profundidad * 0.45
-        radio_punto = np.full(N, radio, dtype=np.float32)
-        if ondulacion > 0.002:
-            radio_punto *= 1 + ondulacion * (0.5 + 0.5 * np.sin(sy * 4.5 - t * 6.5))
-        if pulso > 0.002:
-            radio_punto *= 1 - pulso * (0.5 + 0.5 * np.sin(self.anillo * DOS_PI + pt * 3.1))
-        if flujo > 0.002:
-            corriente = 0.5 + 0.5 * np.sin(semilla * 3 - t * 3.4)
-            radio_punto *= 1 - flujo * corriente * corriente
-        ox = np.full(N, temblor_x, dtype=np.float32)
-        oy = np.full(N, temblor_y, dtype=np.float32)
-        if deriva > 0.01:
-            ox += deriva * (np.sin(t * 0.55 + semilla * 3.7) + 0.5 * np.sin(t * 1.3 + semilla * 1.3))
-            oy += deriva * (np.cos(t * 0.62 + semilla * 2.9) + 0.5 * np.sin(t * 1.05 + semilla * 5.1))
-        if agitacion > 0.01:
-            ox += agitacion * np.sin(t * 14 + semilla * 9.3)
-            oy += agitacion * np.cos(t * 17 + semilla * 6.1)
-        x = centro + x1 * radio_punto * perspectiva + ox
-        y = centro + y1 * radio_punto * perspectiva + oy
-        alfa = 0.12 + profundidad * profundidad * 0.78
-        punto = 0.6 + profundidad * 1.5
-        if peso_anillo > 0.004:
-            angulo = np.arange(N) / N * DOS_PI + self.fase_anillo + 0.05 * np.sin(t * 1.3 + semilla)
-            radio_anillo = centro * (0.58 + 0.13 * self.anillo) * (1 + 0.05 * np.sin(t + semilla * 1.7)) * respiro_anillo
-            x += (centro + np.cos(angulo) * radio_anillo - x) * peso_anillo
-            y += (centro + np.sin(angulo) * radio_anillo - y) * peso_anillo
-            alfa += (0.35 + self.tono * 0.5 - alfa) * peso_anillo
-            punto += (0.75 + self.tono * 0.9 - punto) * peso_anillo
-        radio_dibujo = punto * escala_punto
-        alfa = np.clip(alfa * escala_alfa * p["alpha"], 0, 1)
+        # La luna: luz de lado (fija) o recorriendo sus fases mientras conecta. De noche se ve la cara oscura un poco.
+        angulo_luz = 0.75 + self.fase_luna
+        lx, ly, lz = math.sin(angulo_luz), -0.3, math.cos(angulo_luz)
+        norma = math.sqrt(lx * lx + ly * ly + lz * lz)
+        iluminada = suave((self.nx * lx + self.ny * ly + self.nz * lz) / norma * 2.5 + 0.35)
+        brillo_luna = p["brillo"] * (0.92 + 0.25 * nivel * p["ondas"])
+        clara = np.array(LUNA_CLARA, np.float32) / 255
+        oscura = np.array(LUNA_OSCURA, np.float32) / 255
+        tono = (iluminada * 0.88 + 0.12)[..., None] * self.textura[..., None]
+        luna = (oscura * 0.35 + (clara - oscura * 0.35) * tono) * brillo_luna
+        luna = luna * (1 - 0.35 * p["rojo"]) + np.array(ROJO, np.float32) / 255 * (0.35 * p["rojo"]) * tono
+        borde_luz = np.exp(-((1 - self.nz) / 0.08)) * 0.25  # filo luminoso
+        luna = np.clip(luna + borde_luz[..., None] * color, 0, 1)
 
-        # Color de cada punto: su tono entre lila e índigo (o rojo en alerta).
-        alerta = self.pesos["ALERTA"]
-        desde = np.array([c + (d - c) * alerta for c, d in zip(COLOR_DESDE, ALERTA_DESDE)], dtype=np.float32) / 255
-        hasta = np.array([c + (d - c) * alerta for c, d in zip(COLOR_HASTA, ALERTA_HASTA)], dtype=np.float32) / 255
-        colores = desde + (hasta - desde) * self.mezcla_tono
+        luz = luna * self.disco[..., None]
+        opacidad = self.disco.copy()
+        halo = self.halo_base * p["halo"] * (0.8 + 0.6 * nivel)
+        luz += color * halo[..., None]
+        opacidad += halo
 
-        # Cada punto es un disco suavizado que suma luz (como globalCompositeOperation = "lighter").
-        celda_x = np.floor(x).astype(np.int32)[:, None] + self.desp_x
-        celda_y = np.floor(y).astype(np.int32)[:, None] + self.desp_y
-        distancia = np.hypot(celda_x + 0.5 - x[:, None], celda_y + 0.5 - y[:, None])
-        cobertura = np.clip(radio_dibujo[:, None] - distancia + 0.5, 0, 1) * alfa[:, None]
-        dentro = (celda_x >= 0) & (celda_x < lado) & (celda_y >= 0) & (celda_y < lado) & (cobertura > 0)
-        indice = (celda_y * lado + celda_x)[dentro]
-        peso = cobertura[dentro]
-        de_quien = np.nonzero(dentro)[0]
-        total = lado * lado
-        opacidad = np.bincount(indice, weights=peso, minlength=total)
-        luz = np.stack([np.bincount(indice, weights=peso * colores[de_quien, c], minlength=total) for c in range(3)], axis=-1)
-        opacidad = np.clip(opacidad, 0, 1).reshape(lado, lado).astype(np.float32)
-        luz = np.minimum(np.clip(luz, 0, 1).reshape(lado, lado, 3).astype(np.float32), opacidad[..., None])
+        # Ondas de voz: al hablar, la luna suelta anillos que se expanden y se desvanecen.
+        if p["ondas"] > 0.3 and nivel > 0.45 and t >= self.proxima_onda:
+            self.ondas.append(RADIO_LUNA * 1.05)
+            self.proxima_onda = t + 0.32
+        vivas = []
+        for r in self.ondas:
+            r += dt * 0.16
+            if r < 0.49:
+                vivas.append(r)
+                fuerza = (1 - (r - RADIO_LUNA) / (0.49 - RADIO_LUNA)) * 0.55 * p["brillo"]
+                anillo = np.exp(-((self.dist - r) / (1.6 * self.px)) ** 2) * fuerza * (1 - self.disco)
+                luz += color * anillo[..., None]
+                opacidad += anillo
+        self.ondas = vivas
+
+        radio_anillo = RADIO_LUNA * 1.95 * (p["radio_anillo"] / 0.40)
+        self._polvo(p, t, radio_anillo, p["ondula"], luz, opacidad, lado)
+
+        opacidad = np.clip(opacidad, 0, 1).astype(np.float32)
+        luz = np.minimum(np.clip(luz, 0, 1), opacidad[..., None]).astype(np.float32)
+        if p["temblor"] > 0.05:  # alerta: tiembla
+            dx = int(round(p["temblor"] * 2 * self.escala * math.sin(t * 37)))
+            dy = int(round(p["temblor"] * 2 * self.escala * math.cos(t * 29)))
+            luz, opacidad = np.roll(luz, (dy, dx), axis=(0, 1)), np.roll(opacidad, (dy, dx), axis=(0, 1))
         return luz, opacidad
 
     def color_medio(self):
-        alerta = self.pesos["ALERTA"]
-        return tuple(round(((a + (c - a) * alerta) + (b + (d - b) * alerta)) / 2)
-                     for a, b, c, d in zip(COLOR_DESDE, COLOR_HASTA, ALERTA_DESDE, ALERTA_HASTA))
+        return self.color_halo
 
 
 class Subtitulos:
@@ -414,7 +424,7 @@ class VoiceOrb:
         self.escala = self.raiz.winfo_fpixels("1i") / 96
         self.lienzo = tk.Label(self.raiz, bd=0, highlightthickness=0, bg="#000000")
         self.lienzo.pack()
-        self.particulas = Particulas()
+        self.particulas = OrbeLuna()
         self.subtitulos = Subtitulos()
         self.hwnd = ventana_raiz(self.raiz)
         self.crear_menu()

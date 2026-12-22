@@ -14,7 +14,7 @@ Compañera autónoma para **Minecraft Java 26.1 (LAN)**: juega, conversa por voz
 |---|---|
 | `bot-minecraft/bot.js` | Cerebro: WebSocket, IA, memoria y control de la jugadora |
 | `sentidos-voz/sentidos.py` | Oído (tecla `V`) y voz |
-| `sentidos-voz/voice_orb.py` | Orbe de partículas flotante con los subtítulos debajo (ventana capturable) |
+| `sentidos-voz/voice_orb.py` | Orbe propio (luna con anillo de estrellas) con los subtítulos debajo (ventana capturable) |
 | `sentidos-voz/tiktok_luna.py` | Comentarios `!ia` y regalos |
 | `BotMinecraft/BotMinecraft.ino` | Carita OLED y botón del ESP-32S |
 | `panel_luna.py` | Panel de control: configuración, arranque, conversación y consumo |
@@ -184,6 +184,8 @@ No usa la tarjeta gráfica. Si alguna vez va justa, Whisper puede ir en la RTX c
 | "Recoge tu cama" | Quita la cama que puso (u otro bloque colocado) y se la guarda |
 | "Equípate la espada" / "Ponte el pico" | Se pone en la mano la mejor que lleve; la armadura y el escudo van a su sitio |
 | "Súbete al barco" / "Bájate" | Sube a tu barco (o vagoneta, caballo…) y se baja cuando tú te bajas |
+| "Siembra trigo" / "Siembra zanahorias" | Se hace una azada si no tiene, ara la tierra junto al agua y siembra (si no lleva semillas de trigo, las saca del cofre o de la hierba) |
+| "Cosecha el trigo" | Recoge todo lo maduro de alrededor y lo vuelve a sembrar |
 | "Sígueme" / "Quédate quieta" | Cambia de modo |
 
 Una orden nueva con acciones cancela la anterior. Puedes conversar mientras trabaja.
@@ -192,17 +194,17 @@ Una orden nueva con acciones cancela la anterior. Puedes conversar mientras trab
 
 **Cerebro:** la IA recibe lo que Luna ve (animales, minerales, agua, lava, aldeas y qué haces tú) y sus recuerdos: datos que le cuentas y un resumen de cada sesión, guardados en `memoria_luna.db` (SQLite, incluido en Node: no hay que instalar nada). Guarda todo sin límite y, cuando le hablas, busca en todas las sesiones lo relacionado con lo que dices. Si tenías un `memoria_luna.json` antiguo, lo pasa sola a la base de datos y deja el original como `.migrado`. Para mirar la memoria a mano sirve [DB Browser for SQLite](https://sqlitebrowser.org/). Si un paso de una orden falla, le cuenta a la IA qué pasó y esta busca otra forma (hasta 2 veces). Si pasan unos minutos sin órdenes, hace sola algo útil: asar carne, guardar en el cofre, hacerse armas, talar o llenar el cubo. Se desactiva con `LUNA_INICIATIVA=0` en `.env`. No provoca a endermans ni piglins. Huye de los creepers y, si no lleva espada ni hacha o le quedan menos de 4 corazones, de cualquier monstruo. Abre las puertas de madera y las cierra al alejarse. En árboles altos sube con una torre de tierra y después la quita.
 
-**Orbe:** una esfera de 720 partículas lila e índigo, con lo que dice Luna escrito debajo. Arrástrala con click izquierdo (con fondo transparente, pinchando sobre los puntos o los subtítulos); el click derecho abre el menú (subtítulos, tamaño, fondo, cerrar). Minecraft debe estar en ventana o pantalla completa sin bordes. Para el directo, captura su ventana (ver arriba).
+**Orbe:** una luna con cráteres y un anillo de polvo de estrellas, con lo que dice Luna escrito debajo. Diseño y código propios (no usa librerías de orbes). Arrástrala con click izquierdo (con fondo transparente, pinchando sobre la luna, el anillo o los subtítulos); el click derecho abre el menú (subtítulos, tamaño, fondo, cerrar). Minecraft debe estar en ventana o pantalla completa sin bordes. Para el directo, captura su ventana (ver arriba).
 
 | Orbe | Estado |
 |---|---|
-| La esfera gira despacio y respira | Normal |
-| Gira más rápido y se ondula | Escuchando |
-| Se arremolina y vibra con la voz | Hablando |
+| La luna brilla tranquila y el anillo gira despacio | Normal |
+| Brillo cian; el anillo se acerca y se ondula | Escuchando |
+| La luna se ilumina con la voz y suelta ondas que se expanden | Hablando |
 | Roja y temblando | Alerta |
-| Los puntos se abren en un anillo | Conectando con `bot.js` |
+| Luna oscura que va pasando por sus fases | Conectando con `bot.js` |
 
-Los colores se cambian en `COLOR_DESDE` y `COLOR_HASTA`, al principio de `voice_orb.py`. La esfera es una adaptación de [Particles Orb](https://voiceorbs.vercel.app/orbs/particles-orb), de VoiceOrbs (licencia MIT).
+Los colores se cambian al principio de `voice_orb.py` (`LUNA_CLARA`, `LAVANDA`, `CIAN`...).
 
 **Botón BOOT:** toque corto alterna seguir/quieta; mantenerlo más de medio segundo equivale a `V`.
 
