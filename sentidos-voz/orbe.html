@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{NOMBRE}} · Orbe para el directo</title>
+<!--
+  Orbe de Luna para TikTok LIVE Studio (fuente «Enlace») u OBS (fuente «Navegador").
+  Fondo transparente. Opciones en la dirección: ?globo=0 (sin subtítulos)
+-->
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh;
+         font-family: "Segoe UI Semibold", "Segoe UI", system-ui, sans-serif; }
+  canvas { width: min(100vw, 72vh); height: min(100vw, 72vh); }
+  #globo { max-width: 92vw; min-height: 1.4em; padding: .6em 1em; border-radius: 1em; border: 2px solid #7BD0FF;
+           background: rgba(12, 10, 24, .86); color: #f5f2ff; font-size: max(14px, 4.2vmin); line-height: 1.3;
+           text-align: center; opacity: 0; transition: opacity .25s; }
+  #globo.visible { opacity: 1; }
+</style>
+</head>
+<body>
+<canvas id="orbe"></canvas>
+<div id="globo"></div>
+<script>
+  // Mismo dibujo que el orbe del escritorio (voice_orb.py): anillo que se ondula con la voz, halo y núcleo.
+  const COLORES = {
+    NORMAL: [[34, 211, 238], [232, 121, 249]], ESCUCHANDO: [[34, 211, 238], [232, 121, 249]],
+    HABLANDO: [[34, 211, 238], [232, 121, 249]], ALERTA: [[251, 113, 133], [244, 63, 94]],
+    DESCONECTADO: [[128, 140, 150], [160, 150, 165]]
+  };
+  // amp, amp_nivel, giro, brillo, respira, temblor
+  const PARAMETROS = {
+    NORMAL: [0.006, 0, 0.35, 0.8, 0.018, 0], ESCUCHANDO: [0.01, 0.02, 0.9, 1, 0.01, 0],
+    HABLANDO: [0.012, 0.03, 1.3, 1, 0.01, 0], ALERTA: [0.025, 0.015, 2.4, 1, 0, 0.6], DESCONECTADO: [0.004, 0, 0.15, 0.4, 0.008, 0]
+  };
+  const VELOCIDAD = { NORMAL: 5, DESCONECTADO: 5, ALERTA: 10 };
+  const ONDAS = [[3, 1.0, 1.1], [5, 0.6, -1.6], [7, 0.35, 2.3]];
+  const RADIO = 0.30;
+  const conGlobo = new URLSearchParams(location.search).get('globo') !== '0';
+
+  const lienzo = document.getElementById('orbe');
+  const ctx = lienzo.getContext('2d');
+  const globo = document.getElementById('globo');
+  if (!conGlobo) globo.style.display = 'none';
+
+  const s = { CONEXION: false, HABLANDO: false, ESCUCHANDO: false, ALERTA: false, texto: '', desde: 0, ultimaVoz: 0 };
+  const pesos = Object.fromEntries(Object.keys(PARAMETROS).map((e) => [e, e === 'DESCONECTADO' ? 1 : 0]));
+  let fase = 0, giro = 0, nivel = 0, anterior = performance.now();
+  const fases = [0, 2.1, 4.2];
+  const acercar = (a, m, r, dt) => a + (m - a) * (1 - Math.exp(-r * dt));
+  const onda = (x) => 0.5 - 0.5 * Math.cos(x);
+
+  function estado() {
+    if (!s.CONEXION) return 'DESCONECTADO';
+    if (s.ESCUCHANDO) return 'ESCUCHANDO';
+    if (s.HABLANDO) return 'HABLANDO';
+    return s.ALERTA ? 'ALERTA' : 'NORMAL';
+  }
+  function energia(e, t) {
+    if (e === 'ESCUCHANDO') return 0.4 + 0.32 * onda(t * 17) + 0.18 * onda(t * 8.2 + 3);
+    if (e === 'HABLANDO') return 0.3 + 0.24 * onda(t * 12.4) + 0.16 * onda(t * 6 + 1.2);
+    return e === 'ALERTA' ? 0.2 : 0;
+  }
+  const mezcla = (f) => Object.keys(pesos).reduce((acc, e) => acc + pesos[e] * f(e), 0);
+  const rgb = (c, a = 1) => `rgba(${c.map(Math.round).join(',')},${a})`;
+
+  function cuadro(ahora) {
+    const dt = Math.min((ahora - anterior) / 1000, 0.1);
+    anterior = ahora;
+    const e = estado();
+    const ritmo = VELOCIDAD[e] || 14;
+    for (const k in pesos) pesos[k] = acercar(pesos[k], k === e ? 1 : 0, ritmo, dt);
+    const total = Object.values(pesos).reduce((a, b) => a + b, 0);
+    for (const k in pesos) pesos[k] /= total;
+    fase += dt;
+    const meta = mezcla((k) => energia(k, fase));
+    nivel = acercar(nivel, meta, meta > nivel ? 14 : 4, dt);
+    const p = PARAMETROS.NORMAL.map((_, i) => mezcla((k) => PARAMETROS[k][i]));
+    const [amp, ampNivel, velGiro, brillo, respira, temblor] = p;
+    giro += dt * velGiro;
+    ONDAS.forEach(([, , v], i) => { fases[i] += dt * v * (0.6 + 2.2 * nivel); });
+    const c1 = [0, 1, 2].map((i) => mezcla((k) => COLORES[k][0][i]));
+    const c2 = [0, 1, 2].map((i) => mezcla((k) => COLORES[k][1][i]));
+
+    // Tamaño real del lienzo (nítido en pantallas con escalado)
+    const lado = Math.round(lienzo.clientWidth * devicePixelRatio);
+    if (lienzo.width !== lado) { lienzo.width = lado; lienzo.height = lado; }
+    ctx.clearRect(0, 0, lado, lado);
+    const c = lado / 2;
+    let amplitud = amp + ampNivel * nivel;
+    if (temblor) amplitud *= 1 + temblor * (0.6 * Math.sin(fase * 31) + 0.4 * Math.sin(fase * 47));
+    const radioBase = RADIO * (1 + respira * Math.sin(fase * 1.7) + 0.09 * nivel); // con la voz, late
+    const radioEn = (a) => lado * (radioBase + amplitud * RADIO *
+      ONDAS.reduce((acc, [n, peso], i) => acc + peso * Math.sin(n * a + fases[i]), 0));
+    const camino = (escala) => {
+      ctx.beginPath();
+      for (let i = 0; i <= 180; i++) {
+        const a = (i / 180) * Math.PI * 2;
+        const r = radioEn(a) * escala;
+        if (i === 0) ctx.moveTo(c + r * Math.cos(a), c + r * Math.sin(a)); else ctx.lineTo(c + r * Math.cos(a), c + r * Math.sin(a));
+      }
+      ctx.closePath();
+    };
+    const medio = c1.map((v, i) => (v + c2[i]) / 2);
+    const degradado = ctx.createConicGradient ? ctx.createConicGradient(giro, c, c) : ctx.createLinearGradient(0, 0, lado, lado);
+    degradado.addColorStop(0, rgb(c1)); degradado.addColorStop(0.5, rgb(c2)); degradado.addColorStop(1, rgb(c1));
+
+    // Halo
+    const halo = ctx.createRadialGradient(c, c, lado * radioBase * 0.9, c, c, lado * (radioBase + 0.13));
+    halo.addColorStop(0, rgb(medio, 0.38 * brillo)); halo.addColorStop(1, rgb(medio, 0));
+    ctx.fillStyle = halo; ctx.fillRect(0, 0, lado, lado);
+    // El halo solo brilla por fuera del anillo: se borra lo de dentro.
+    ctx.save(); ctx.globalCompositeOperation = 'destination-out'; camino(0.99); ctx.fill(); ctx.restore();
+    // Interior translúcido
+    camino(1);
+    const interior = ctx.createRadialGradient(c, c, 0, c, c, lado * radioBase);
+    interior.addColorStop(0, rgb(medio.map((v) => v * 0.4), 0.3 + 0.1 * nivel));
+    interior.addColorStop(1, rgb(medio.map((v) => v * 0.35), 0.2 + 0.1 * nivel));
+    ctx.fillStyle = interior; ctx.fill();
+    // Núcleo
+    const rn = lado * (0.07 + 0.05 * nivel) * 1.6;
+    const nucleo = ctx.createRadialGradient(c, c, 0, c, c, rn);
+    nucleo.addColorStop(0, rgb(medio.map((v) => v * 0.6 + 100), (0.5 + 0.45 * nivel) * brillo)); nucleo.addColorStop(1, rgb(medio, 0));
+    ctx.fillStyle = nucleo; ctx.fillRect(c - rn, c - rn, rn * 2, rn * 2);
+    // Anillos
+    ctx.save();
+    // Resplandor: el mismo anillo, ancho y suave, sumando luz (como el orbe del escritorio).
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = degradado; ctx.lineCap = 'round';
+    ctx.globalAlpha = 0.28 * brillo; ctx.lineWidth = lado * 0.05; ctx.filter = `blur(${Math.round(lado * 0.02)}px)`;
+    camino(1); ctx.stroke();
+    ctx.filter = 'none'; ctx.globalCompositeOperation = 'source-over';
+    ctx.shadowColor = rgb(medio, brillo); ctx.shadowBlur = lado * 0.03;
+    ctx.globalAlpha = brillo; ctx.lineWidth = Math.max(2, lado * 0.016);
+    camino(1); ctx.stroke();
+    ctx.globalAlpha = 0.35 * brillo; ctx.lineWidth = Math.max(1, lado * 0.007);
+    camino(0.8); ctx.stroke();
+    ctx.restore();
+
+    // Subtítulos letra a letra; se ocultan a los 6 s de silencio.
+    const t = performance.now() / 1000;
+    if (s.HABLANDO) s.ultimaVoz = t;
+    const visible = conGlobo && s.texto && t - s.ultimaVoz < 6;
+    globo.classList.toggle('visible', Boolean(visible));
+    if (visible) {
+      globo.textContent = s.texto.slice(0, Math.min(s.texto.length, Math.floor((t - s.desde) * 38) + 1));
+      globo.style.borderColor = rgb(medio);
+    }
+    requestAnimationFrame(cuadro);
+  }
+  requestAnimationFrame(cuadro);
+
+  function conectar() {
+    const fuente = new EventSource('/eventos');
+    fuente.onmessage = (ev) => {
+      const mensaje = JSON.parse(ev.data);
+      const i = mensaje.indexOf(':');
+      const clave = mensaje.slice(0, i), valor = mensaje.slice(i + 1);
+      const t = performance.now() / 1000;
+      if (clave === 'CONEXION') s.CONEXION = valor === '1';
+      else if (clave === 'HABLANDO') { s.HABLANDO = valor === '1'; s.ultimaVoz = t; }
+      else if (clave === 'ESCUCHANDO') s.ESCUCHANDO = valor === '1';
+      else if (clave === 'EMOCION') s.ALERTA = valor === 'ALERTA';
+      else if (clave === 'DECIR') { s.texto = valor.trim(); s.desde = s.ultimaVoz = t; }
+      else if (clave === 'FRASE') { s.texto = valor.trim(); s.desde = t - 60; s.ultimaVoz = t; } // ya empezada: entera
+    };
+    fuente.onerror = () => { s.CONEXION = false; }; // EventSource reintenta solo
+  }
+  conectar();
+</script>
+</body>
+</html>

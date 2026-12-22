@@ -14,7 +14,7 @@ Compañera autónoma para **Minecraft Java 26.1 (LAN)**: juega, conversa por voz
 |---|---|
 | `bot-minecraft/bot.js` | Cerebro: WebSocket, IA, memoria y control de la jugadora |
 | `sentidos-voz/sentidos.py` | Oído (tecla `V`) y voz |
-| `sentidos-voz/voice_orb.py` | Ondas flotantes estilo Siri con subtítulos |
+| `sentidos-voz/voice_orb.py`, `orbe.html` | Orbe circular flotante con subtítulos, y su página para el directo |
 | `sentidos-voz/tiktok_luna.py` | Comentarios `!ia` y regalos |
 | `BotMinecraft/BotMinecraft.ino` | Carita OLED y botón del ESP-32S |
 | `panel_luna.py` | Panel de control: configuración, arranque, conversación y consumo |
@@ -72,12 +72,12 @@ No compartas `.env` ni lo muestres en directo.
 
 | Zona del panel | Qué hay |
 |---|---|
-| Configuración | Nick, puerto (automático o manual), claves de Groq y Gemini (ocultas, con 👁 para verlas), voz y micrófono, orbe y TikTok. *Guardar configuración* lo escribe en `.env` |
+| Configuración | Nick, puerto (automático o manual), claves de Groq y Gemini (ocultas, con 👁 para verlas), voz y micrófono y TikTok. *Guardar configuración* lo escribe en `.env` |
 | Estado | Un punto por parte: gris apagado, amarillo arrancando o esperando, verde listo, rojo error. Incluye el puerto LAN en que entró |
 | Conversación | Lo que dices tú (por voz o escrito), lo que responde Luna, los comentarios de TikTok y sus acciones. Abajo puedes **escribirle a Luna** sin usar la voz |
 | Identidad y memoria | Quién es, su voz, su **personalidad** (con intensidad) y lo que ha aprendido |
 | Cerebro | Latencia media de la IA, acciones hechas, qué IA responde ahora y el registro con filtros (percepción, razonamiento, acciones, errores) |
-| Voz / Orbe / TikTok | Estado y registro de cada parte. En *Orbe*: posición, tamaño y globo de texto. En *TikTok*: espectadores, comentarios y regalos, con filtros |
+| Voz / Orbe / TikTok | Estado y registro de cada parte. En *Orbe*: si se abre al iniciar, si se ve en tu pantalla, posición, tamaño, subtítulos y el **enlace para el directo**. En *TikTok*: espectadores, comentarios y regalos, con filtros |
 | Consumo | CPU y RAM de cada parte, de Luna en total, de Minecraft y del PC, cada 2 s. Abajo, qué IA respondió la última vez y cuántas peticiones lleva por minuto |
 
 El panel usa las fuentes y los iconos de `recursos/fuentes` (licencias libres, ver `LICENCIAS.txt`); si faltan, usa las de Windows.
@@ -93,7 +93,8 @@ Luna lee el chat y los regalos de tu directo a partir de tu **usuario de TikTok*
 2. En el panel marca **Conectar TikTok Live (directo)**, comprueba tu usuario y pulsa **▶ Iniciar**. Puedes hacerlo antes de empezar a emitir: hasta que no estés en directo verás *"esperando el directo"* y reintenta cada 30 s.
 3. En TikTok LIVE Studio:
    - **Minecraft:** fuente *Captura de juego* o *Captura de ventana*.
-   - **Orbe y subtítulos de Luna:** añade *Captura de ventana* → **"Luna Voice Orb"** (y **"Luna Subtítulos"** para el globo). Si se ven en negro, usa *Captura de pantalla*, que las incluye siempre.
+   - **Orbe y subtítulos de Luna:** no captures su ventana (las ventanas transparentes sin marco suelen dar error o salir en negro). Añade una fuente **«Enlace» (Link)** con `http://127.0.0.1:8090/orbe`, tamaño 400 × 500: es el mismo orbe, con fondo transparente y los subtítulos debajo (`?globo=0` al final los quita). El enlace está en la pestaña **Orbe** del panel (*Copiar enlace*) y funciona mientras el orbe esté abierto. En OBS es una fuente *Navegador* con el mismo enlace. Si en LIVE Studio la fuente sale en blanco, ponla en OBS y pasa OBS a LIVE Studio con la *Cámara virtual*.
+   - Si no quieres ver el orbe en tu pantalla mientras juegas, desmarca *Mostrarlo también en mi pantalla* en la pestaña **Orbe**: seguirá saliendo en el directo.
    - **Voz de Luna:** sale por el audio de Windows, así que entra con el *audio del sistema/escritorio* de LIVE Studio. Tu micrófono, como siempre.
 4. Empieza el directo. En el panel, TikTok pasa a **"en directo"** y los comentarios aparecen en la conversación.
 5. Tus espectadores escriben **`!ia` + su mensaje** (vale `!ia`, `!IA` o `!Ia`). Solo conversa con ellos: nunca ejecuta acciones en tu mundo por un comentario.
@@ -192,17 +193,17 @@ Una orden nueva con acciones cancela la anterior. Puedes conversar mientras trab
 
 **Cerebro:** la IA recibe lo que Luna ve (animales, minerales, agua, lava, aldeas y qué haces tú) y sus recuerdos: datos que le cuentas y un resumen de cada sesión, guardados en `memoria_luna.db` (SQLite, incluido en Node: no hay que instalar nada). Guarda todo sin límite y, cuando le hablas, busca en todas las sesiones lo relacionado con lo que dices. Si tenías un `memoria_luna.json` antiguo, lo pasa sola a la base de datos y deja el original como `.migrado`. Para mirar la memoria a mano sirve [DB Browser for SQLite](https://sqlitebrowser.org/). Si un paso de una orden falla, le cuenta a la IA qué pasó y esta busca otra forma (hasta 2 veces). Si pasan unos minutos sin órdenes, hace sola algo útil: asar carne, guardar en el cofre, hacerse armas, talar o llenar el cubo. Se desactiva con `LUNA_INICIATIVA=0` en `.env`. No provoca a endermans ni piglins. Huye de los creepers y, si no lleva espada ni hacha o le quedan menos de 4 corazones, de cualquier monstruo. Abre las puertas de madera y las cierra al alejarse. En árboles altos sube con una torre de tierra y después la quita.
 
-**Orbe:** arrastra con click izquierdo; click derecho abre el menú (globo, tamaño, cerrar). Minecraft debe estar en ventana o pantalla completa sin bordes. En OBS usa **Captura de pantalla**: la captura de juego no incluye ventanas superpuestas.
+**Orbe:** un círculo de luz con degradado cian y fucsia. Arrástralo con click izquierdo; el click derecho abre el menú (subtítulos, tamaño, cerrar). Minecraft debe estar en ventana o pantalla completa sin bordes. Para el directo no captures la ventana: usa el enlace `http://127.0.0.1:8090/orbe` (fuente «Enlace» en LIVE Studio o «Navegador» en OBS), que muestra el mismo orbe con fondo transparente.
 
-| Ondas | Estado |
+| Orbe | Estado |
 |---|---|
-| Línea luminosa casi plana | Normal |
-| Ondas cian y fucsia rápidas | Escuchando |
-| Ondas amplias que siguen un ritmo de habla | Hablando |
-| Ondas rojas que tiemblan | Alerta |
-| Línea gris tenue | Sin conexión con `bot.js` |
+| Círculo tranquilo que respira despacio | Normal |
+| Late y se ondula un poco, con el color girando | Escuchando |
+| Late al ritmo de la voz, más rápido | Hablando |
+| Rojo y temblando | Alerta |
+| Gris tenue | Sin conexión con `bot.js` |
 
-Los colores de cada estado se cambian en `COLORES`, al principio de `voice_orb.py`. El diseño es una adaptación de [Siri Wave Line](https://voiceorbs.vercel.app/orbs/siri-wave-line), de VoiceOrbs (licencia MIT).
+Los colores de cada estado se cambian en `COLORES`, al principio de `voice_orb.py` (y en `orbe.html` para el directo).
 
 **Botón BOOT:** toque corto alterna seguir/quieta; mantenerlo más de medio segundo equivale a `V`.
 

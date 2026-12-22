@@ -1,24 +1,13 @@
-"""Luna AI - Voice Orb: ondas flotantes estilo Siri con subtítulos, encima de Minecraft.
+"""Luna AI - Orbe de voz: un círculo de luz flotante, con subtítulos, encima de Minecraft.
 
   Click izquierdo + arrastrar : mover (recuerda la posición)
   Click derecho               : menú (globo, tamaño, cerrar)
 
+Para el directo (TikTok LIVE Studio u OBS) el mismo orbe se sirve como página con fondo transparente:
+  http://127.0.0.1:8090/orbe   ->  LIVE Studio: fuente «Enlace» (Link) · OBS: fuente «Navegador»
+Así no hace falta capturar la ventana (las ventanas transparentes sin marco suelen dar error al capturarlas).
+
 Minecraft debe estar en modo ventana o pantalla completa sin bordes.
-
-La animación es una adaptación a Python de "Siri Wave Line", de VoiceOrbs
-(https://github.com). Copyright (c) 2026 Alexis Munoz, licencia MIT:
-
-  Permission is hereby granted, free of charge, to any person obtaining a copy of this software
-  and associated documentation files (the "Software"), to deal in the Software without
-  restriction, including without limitation the rights to use, copy, modify, merge, publish,
-  distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
-  Software is furnished to do so, subject to the following conditions: The above copyright notice
-  and this permission notice shall be included in all copies or substantial portions of the
-  Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
-  INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE
-  AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
-  DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 """
 
 import asyncio
@@ -31,6 +20,7 @@ import threading
 import time
 import tkinter as tk
 from ctypes import wintypes
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
@@ -39,15 +29,16 @@ import websockets
 NOMBRE = os.environ.get("ASISTENTE_NOMBRE", "").strip() or "Luna"
 
 URI_BOT = os.environ.get("LUNA_WS", "ws://localhost:8080")
-ARCHIVO_CONFIG = Path(os.environ.get("LUNA_ORB_CONFIG", Path(__file__).resolve().parent / "orb_config.json"))
+CARPETA = Path(__file__).resolve().parent
+ARCHIVO_CONFIG = Path(os.environ.get("LUNA_ORB_CONFIG", CARPETA / "orb_config.json"))
+PAGINA_DIRECTO = CARPETA / "orbe.html"
+PUERTO_WEB = int(os.environ.get("LUNA_ORB_WEB", "8090"))
 
-TAMANOS = {"Pequeño": 200, "Mediano": 280, "Grande": 400}  # ancho en píxeles
-PROPORCION = 0.72  # alto / ancho
+TAMANOS = {"Pequeño": 140, "Mediano": 200, "Grande": 280}  # lado del orbe en píxeles
 FPS = 40
 OCULTAR_GLOBO_S = 6.0
-OSCURIDAD_FONDO = 0.42  # sombra suave detrás de las ondas, para que se vean de día (0 = sin sombra)
 
-# Degradado de las ondas por estado: (color inicial, color final)
+# Degradado del anillo por estado: (color inicial, color final)
 CIAN_FUCSIA = ((34, 211, 238), (232, 121, 249))
 COLORES = {
     "NORMAL": CIAN_FUCSIA,
@@ -56,15 +47,14 @@ COLORES = {
     "ALERTA": ((251, 113, 133), (244, 63, 94)),
     "DESCONECTADO": ((128, 140, 150), (160, 150, 165)),
 }
-
-NOMBRES = ("amp", "amp_nivel", "frec", "frec_nivel", "flujo", "apertura", "ancho", "vaiven", "temblor",
-           "linea", "brillo", "relleno", "f0", "f1", "f2", "f3")
+# Por estado: deformación del borde (base y con la voz), giro del color, brillo, respiración y temblor.
+NOMBRES = ("amp", "amp_nivel", "giro", "brillo", "respira", "temblor")
 PARAMETROS = {
-    "NORMAL": (0.035, 0, 1.6, 0, 0.7, 0.35, 1.5, 0.35, 0, 0.6, 1, 0.22, 1, 0.7, 0.5, 0.35),
-    "ESCUCHANDO": (0.06, 0.5, 2.6, 1.6, 2.4, 0.55, 1, 0.3, 0, 0.35, 1, 0.26, 1, 0.8, 0.65, 0.5),
-    "HABLANDO": (0.06, 0.6, 2.8, 3.2, 3.4, 1, 1.05, 0.3, 0, 0.25, 1, 0.3, 1, 0.9, 0.8, 0.7),
-    "ALERTA": (0.13, 0, 7.5, 0, 4, 0.2, 0.55, 0, 0.8, 0.45, 1, 0.3, 1, 0.8, 0.6, 0.45),
-    "DESCONECTADO": (0.006, 0, 1.2, 0, 0.2, 0.2, 1.8, 0, 0, 0.35, 0.45, 0.15, 1, 0.3, 0.2, 0.1),
+    "NORMAL": (0.006, 0.0, 0.35, 0.8, 0.018, 0.0),
+    "ESCUCHANDO": (0.01, 0.02, 0.9, 1.0, 0.01, 0.0),
+    "HABLANDO": (0.012, 0.03, 1.3, 1.0, 0.01, 0.0),
+    "ALERTA": (0.025, 0.015, 2.4, 1.0, 0.0, 0.6),
+    "DESCONECTADO": (0.004, 0.0, 0.15, 0.4, 0.008, 0.0),
 }
 VELOCIDAD_CAMBIO = {"NORMAL": 5, "DESCONECTADO": 5, "ALERTA": 10}  # el resto, 14
 
@@ -75,42 +65,33 @@ def acercar(actual, meta, ritmo, dt):
 
 def onda(x):
     return 0.5 - 0.5 * math.cos(x)
-class Ondas:
-    """Calcula cada cuadro como imagen BGRA con alfa premultiplicado (lo que espera Windows)."""
 
-    CURVAS = 4
-    CENTROS = (-0.35, 0.4, 0.05, -0.7)
-    FRECUENCIAS = (1, 1.3, 0.75, 1.55)
-    FLUJOS = (1, 1.2, 0.85, 1.4)
-    VAIVENES = (1.3, 1.7, 2.1, 1.1)
-    SEMILLAS = (0.3, 2.1, 4.2, 5.4)
+
+class Esfera:
+    """Orbe circular: anillo de luz que se ondula con la voz, halo, interior translúcido y núcleo.
+
+    Cada cuadro es una imagen BGRA con alfa premultiplicado (lo que espera Windows).
+    """
+
+    RADIO = 0.30                      # radio del anillo, en fracción del lado
+    ONDAS = ((3, 1.0, 1.1), (5, 0.6, -1.6), (7, 0.35, 2.3))  # (lóbulos, peso, velocidad)
 
     def __init__(self):
         self.tabla = {e: np.array(v, dtype=np.float64) for e, v in PARAMETROS.items()}
         self.colores = {e: np.array(v, dtype=np.float64) / 255 for e, v in COLORES.items()}
         self.pesos = {e: float(e == "DESCONECTADO") for e in PARAMETROS}
-        self.fase = 0.0
-        self.nivel = 0.0
-        self.frec = 1.6
-        self.amps = [0.0] * self.CURVAS
-        self.centros = [c * 0.35 for c in self.CENTROS]
-        self.fases = list(self.SEMILLAS)
+        self.fase = self.giro = self.nivel = 0.0
+        self.fases = [0.0, 2.1, 4.2]
 
-    def redimensionar(self, ancho, alto):
-        self.unidad = ancho / 168
-        self.medio = ancho * 0.5
-        margen = ancho * 0.04
-        u = np.clip((np.arange(ancho) + 0.5 - margen) / (ancho - 2 * margen), 0, 1).astype(np.float32)
-        self.xn = (u * 2 - 1) * 2
-        self.borde = (1 - (u * 2 - 1) ** 2) ** 2
-        self.desvanecido = np.interp(u, [0, 0.18, 0.5, 0.82, 1], [0, 0.55, 1, 0.55, 0]).astype(np.float32)
-        self.dy = np.abs(np.arange(alto) + 0.5 - alto / 2).astype(np.float32)[:, None]
-        # Sombra elíptica muy suave; también es la zona que se puede agarrar con el mouse.
-        x = np.linspace(-1, 1, ancho, dtype=np.float32)[None, :]
-        y = np.linspace(-1, 1, alto, dtype=np.float32)[:, None]
-        caida = np.clip(1 - (x * x + y * y), 0, 1)
-        self.sombra = OSCURIDAD_FONDO * caida**1.5
-        self.agarre = np.where(caida > 0.1, 2 / 255, 0).astype(np.float32)  # alfa 0 dejaría pasar los clicks
+    def redimensionar(self, lado):
+        centro = (lado - 1) / 2
+        y, x = np.mgrid[0:lado, 0:lado].astype(np.float32)
+        self.dist = np.hypot(x - centro, y - centro) / lado   # 0 en el centro, 0.5 en el borde
+        self.ang = np.arctan2(y - centro, x - centro)
+        self.senos = [(np.sin(n * self.ang), np.cos(n * self.ang)) for n, _p, _v in self.ONDAS]
+        self.px = 1 / lado
+        # Casi invisible, pero con alfa > 0 dentro del círculo: así se puede agarrar con el ratón.
+        self.agarre = np.where(self.dist < 0.42, 2 / 255, 0).astype(np.float32)
 
     @staticmethod
     def energia(estado, t):
@@ -131,76 +112,59 @@ class Ondas:
         self.fase += dt
         meta = sum(p * self.energia(e, self.fase) for e, p in self.pesos.items())
         self.nivel = acercar(self.nivel, meta, 14 if meta > self.nivel else 4, dt)
-
         p = dict(zip(NOMBRES, sum(self.pesos[e] * self.tabla[e] for e in self.pesos).tolist()))
-        self.frec = acercar(self.frec, p["frec"] + p["frec_nivel"] * self.nivel, 6, dt)
-        base = p["amp"] + p["amp_nivel"] * self.nivel
-        for i in range(self.CURVAS):
-            meta = base * p[f"f{i}"]
-            self.amps[i] = acercar(self.amps[i], meta, 12 if meta > self.amps[i] else 5, dt)
-            self.centros[i] = acercar(self.centros[i], p["apertura"] * self.CENTROS[i], 10, dt)
-            self.fases[i] += dt * p["flujo"] * self.FLUJOS[i]
+        self.giro += dt * p["giro"]
+        for i, (_n, _peso, velocidad) in enumerate(self.ONDAS):
+            self.fases[i] += dt * velocidad * (0.6 + 2.2 * self.nivel)
         return p
 
     def paleta(self):
         a, b = sum(self.pesos[e] * self.colores[e] for e in self.pesos)
-        return a, b, (a + b) / 2, (a * 0.75 + b * 0.25) * 0.8 + 0.2
+        return a, b
 
     def dibujar(self, estado, dt):
         p = self.avanzar(estado, dt)
-        colores = self.paleta()
-        alto, ancho = self.sombra.shape
-        luz = np.zeros((alto, ancho, 3), dtype=np.float32)
-        alfa = np.zeros((alto, ancho), dtype=np.float32)
+        a, b = self.paleta()
+        # Forma del borde: tres ondas alrededor del círculo; con la voz crecen y giran más rápido.
+        amplitud = p["amp"] + p["amp_nivel"] * self.nivel
+        if p["temblor"]:
+            amplitud *= 1 + p["temblor"] * (0.6 * math.sin(self.fase * 31) + 0.4 * math.sin(self.fase * 47))
+        deformacion = 0
+        for (seno, coseno), (_n, peso, _v), fase in zip(self.senos, self.ONDAS, self.fases):
+            deformacion = deformacion + peso * (seno * math.cos(fase) + coseno * math.sin(fase))
+        respira = p["respira"] * math.sin(self.fase * 1.7)
+        radio = self.RADIO * (1 + respira + 0.09 * self.nivel)  # con la voz, late + amplitud * self.RADIO * deformacion
+        d = self.dist - radio  # distancia (con signo) al anillo
 
-        def sumar(color, capa):
-            """Mezcla aditiva ('lighter'): donde se cruzan las ondas, brillan más."""
-            nonlocal alfa
-            alfa += capa
-            for c in range(3):
-                luz[..., c] += capa * float(color[c])
+        brillo = p["brillo"]
+        anillo = np.exp(-(d / (2.2 * self.px)) ** 2) * brillo
+        anillo2 = np.exp(-((self.dist - radio * 0.8) / (1.4 * self.px)) ** 2) * (0.35 * brillo)
+        halo = np.exp(-(np.maximum(d, 0) / 0.055) ** 2) * (0.38 * brillo) * (self.dist > radio * 0.9)
+        interior = np.clip(0.5 - d / self.px, 0, 1) * (0.2 + 0.1 * self.nivel)
+        nucleo = np.exp(-(self.dist / (0.07 + 0.05 * self.nivel)) ** 2) * (0.45 + 0.45 * self.nivel) * brillo
 
-        u = self.unidad
-        grosor_base = np.clip(0.5 * u + 0.5 - self.dy, 0, 1)
-        sumar(colores[2], grosor_base * self.desvanecido * (p["linea"] * p["brillo"]))
+        # Color según el ángulo: el degradado cian -> fucsia gira alrededor del anillo.
+        t = (0.5 + 0.5 * np.sin(self.ang + self.giro))[..., None]
+        color = a * (1 - t) + b * t
+        fondo = color * 0.35 + 0.02  # interior oscuro con el tinte del color
 
-        for k in range(self.CURVAS):
-            vaiven = 1 - p["vaiven"] * (0.5 + 0.5 * math.sin(self.fase * self.VAIVENES[k] + self.SEMILLAS[k]))
-            temblor = 1 + p["temblor"] * (
-                0.6 * math.sin(self.fase * 31 + k * 1.7) + 0.4 * math.sin(self.fase * 47 + k * 2.9)
-            )
-            amplitud = self.amps[k] * vaiven * temblor * self.medio
-            if abs(amplitud) < 0.05:
-                continue
-            envolvente = 2 / (2 + ((self.xn - self.centros[k]) / max(0.2, p["ancho"])) ** 4)
-            y = amplitud * envolvente**2 * self.borde * np.sin(self.frec * self.FRECUENCIAS[k] * self.xn - self.fases[k])
-            # Distancia de cada píxel a la curva y a su reflejo, corregida por la pendiente.
-            pendiente = np.sqrt(1 + np.gradient(y) ** 2)
-            separacion = self.dy - np.abs(y)
-            distancia = np.abs(separacion) / pendiente
-
-            relleno = np.clip(0.5 - separacion, 0, 1) * np.clip(np.abs(y), 0, 1)
-            resplandor = np.exp(-((distancia / (2.6 * u)) ** 2)) * self.desvanecido
-            trazo = np.clip(0.55 * u + 0.5 - distancia, 0, 1) * self.desvanecido
-            color = colores[k]
-            sumar(color, relleno * (p["relleno"] * p["brillo"]) + resplandor * (0.2 * p["brillo"]))
-            sumar(color * 0.7 + 0.3, trazo * (0.85 * p["brillo"]))
-
-        np.clip(alfa, 0, 1, out=alfa)
+        luz = (color * (anillo + anillo2 + halo)[..., None] + fondo * interior[..., None]
+               + (color * 0.4 + 0.6) * nucleo[..., None])
+        alfa = np.clip(anillo + anillo2 + halo + interior + nucleo, 0, 1)
+        alfa = np.maximum(alfa, self.agarre)
         np.clip(luz, 0, 1, out=luz)
-        imagen = np.empty((alto, ancho, 4), dtype=np.uint8)
-        # La sombra queda debajo: aporta opacidad, pero no color.
-        # En reposo casi desaparece, para no manchar el paisaje.
-        activo = 1 - self.pesos["NORMAL"] - self.pesos["DESCONECTADO"]
-        total = np.maximum(alfa + self.sombra * (0.2 + 0.8 * activo) * (1 - alfa), self.agarre)
+        imagen = np.empty(alfa.shape + (4,), dtype=np.uint8)
         for destino, origen in enumerate((2, 1, 0)):
-            imagen[..., destino] = np.minimum(luz[..., origen], total) * 255
-        imagen[..., 3] = np.ceil(total * 255)
+            imagen[..., destino] = np.minimum(luz[..., origen], alfa) * 255
+        imagen[..., 3] = np.ceil(alfa * 255)
         return imagen
 
     def color_borde(self):
-        a, b, medio, _ = self.paleta()
+        a, b = self.paleta()
+        medio = (a + b) / 2
         return "#%02x%02x%02x" % tuple(round(float(c) * 255) for c in medio)
+
+
 # ------------------------------------------------- Transparencia por píxel (Win32)
 class BLENDFUNCTION(ctypes.Structure):
     _fields_ = [("op", ctypes.c_byte), ("flags", ctypes.c_byte), ("alfa", ctypes.c_ubyte), ("formato", ctypes.c_byte)]
@@ -303,6 +267,95 @@ class ClienteBot(threading.Thread):
                 pass
             self.buzon.put("CONEXION:0")
             await asyncio.sleep(3)
+
+
+# ------------------------------------------------------ Página para el directo
+class Retransmisor:
+    """Reenvía a la página del directo (EventSource) lo que dice y hace Luna. Solo lectura: no acepta órdenes."""
+
+    def __init__(self):
+        self.oyentes = []
+        self.estado = {"CONEXION": "0", "HABLANDO": "0", "ESCUCHANDO": "0", "EMOCION": "NORMAL"}
+        self.ultima_frase = ("", 0.0)  # si la página se abre a mitad de una frase, también la ve
+        self.cerrojo = threading.Lock()
+
+    def publicar(self, mensaje):
+        clave, _, valor = mensaje.partition(":")
+        if clave in self.estado:
+            self.estado[clave] = valor
+        elif clave == "DECIR":
+            self.ultima_frase = (mensaje, time.monotonic())
+        if clave not in self.estado and clave != "DECIR":
+            return  # la página solo necesita el estado y los subtítulos
+        with self.cerrojo:
+            for oyente in self.oyentes:
+                oyente.put(mensaje)
+
+    def suscribir(self):
+        cola = queue.Queue(maxsize=200)
+        for clave, valor in self.estado.items():
+            cola.put(f"{clave}:{valor}")
+        frase, cuando = self.ultima_frase
+        if frase and time.monotonic() - cuando < OCULTAR_GLOBO_S:
+            cola.put("FRASE:" + frase.partition(":")[2])  # ya empezada: la página la muestra entera
+        with self.cerrojo:
+            self.oyentes.append(cola)
+        return cola
+
+    def baja(self, cola):
+        with self.cerrojo:
+            if cola in self.oyentes:
+                self.oyentes.remove(cola)
+
+
+def servir_pagina(retransmisor):
+    """http://127.0.0.1:8090/orbe (solo este PC). Devuelve el servidor o None si el puerto está ocupado."""
+
+    class Manejador(BaseHTTPRequestHandler):
+        def log_message(self, *_a):
+            pass
+
+        def do_GET(self):
+            ruta = self.path.split("?")[0]
+            if ruta in ("/", "/orbe"):
+                datos = PAGINA_DIRECTO.read_bytes().replace(b"{{NOMBRE}}", NOMBRE.encode("utf-8"))
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(datos)
+            elif ruta == "/eventos":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                cola = retransmisor.suscribir()
+                try:
+                    while True:
+                        try:
+                            mensaje = cola.get(timeout=15)
+                            self.wfile.write(f"data: {json.dumps(mensaje, ensure_ascii=False)}\n\n".encode("utf-8"))
+                        except queue.Empty:
+                            self.wfile.write(b": sigo aqui\n\n")  # mantiene viva la conexión
+                        self.wfile.flush()
+                except (OSError, ValueError):
+                    pass
+                finally:
+                    retransmisor.baja(cola)
+            else:
+                self.send_error(404)
+
+    try:
+        servidor = ThreadingHTTPServer(("127.0.0.1", PUERTO_WEB), Manejador)
+    except OSError as error:
+        print(f"[Orbe] No pude abrir la página del directo en el puerto {PUERTO_WEB}: {error}")
+        return None
+    servidor.daemon_threads = True
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    print(f"[Orbe] Página para el directo: http://127.0.0.1:{PUERTO_WEB}/orbe")
+    return servidor
+
+
 # -------------------------------------------------------------------------- Widget
 class VoiceOrb:
     CLAVE = "#010203"  # color transparente del globo de texto
@@ -316,17 +369,22 @@ class VoiceOrb:
         self.texto_desde = self.ultima_voz = 0.0
         self.globo_dibujado = None
         self.ancla = (0, 0)
+        self.retransmisor = Retransmisor()
+        servir_pagina(self.retransmisor)
 
         self.raiz = tk.Tk()
         self.raiz.title(f"{NOMBRE} Voice Orb")
         self.raiz.overrideredirect(True)
         self.raiz.attributes("-topmost", True)
         self.raiz.configure(cursor="hand2")
-        self.ondas = Ondas()
+        self.esfera = Esfera()
         self.ventana = VentanaTranslucida(self.raiz)
         self.crear_globo()
         self.crear_menu()
         self.aplicar_tamano()
+        if not self.config["en_pantalla"]:
+            self.raiz.withdraw()  # solo para el directo: la página sigue funcionando
+            print("[Orbe] Oculto en tu pantalla: solo se ve en la página del directo.")
 
         self.raiz.bind("<ButtonPress-1>", self.empezar_arrastre)
         self.raiz.bind("<B1-Motion>", self.arrastrar)
@@ -341,7 +399,7 @@ class VoiceOrb:
     # ------------------------------------------------------------- Configuración
     @staticmethod
     def cargar_config():
-        config = {"x": None, "y": None, "tamano": "Mediano", "globo": True}
+        config = {"x": None, "y": None, "tamano": "Mediano", "globo": True, "en_pantalla": True}
         try:
             guardado = json.loads(ARCHIVO_CONFIG.read_text(encoding="utf-8"))
             config.update({k: v for k, v in guardado.items() if k in config})
@@ -355,7 +413,13 @@ class VoiceOrb:
 
     def guardar_config(self):
         try:
-            ARCHIVO_CONFIG.write_text(json.dumps(self.config, indent=2, ensure_ascii=False), encoding="utf-8")
+            # Se conservan las claves que solo usa el panel (por ejemplo "activo").
+            try:
+                guardado = json.loads(ARCHIVO_CONFIG.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                guardado = {}
+            guardado.update(self.config)
+            ARCHIVO_CONFIG.write_text(json.dumps(guardado, indent=2, ensure_ascii=False), encoding="utf-8")
         except OSError as error:
             print(f"[Orbe] No pude guardar la posición: {error}")
 
@@ -383,40 +447,41 @@ class VoiceOrb:
         self.guardar_config()
 
     def cambiar_tamano(self):
-        ancho, alto = self.ancho, self.alto
+        anterior = self.lado
         self.config["tamano"] = self.var_tamano.get()
         nuevo = TAMANOS[self.config["tamano"]]
         # Crece o encoge desde el centro.
-        self.config["x"] += (ancho - nuevo) // 2
-        self.config["y"] += (alto - round(nuevo * PROPORCION)) // 2
+        self.config["x"] += (anterior - nuevo) // 2
+        self.config["y"] += (anterior - nuevo) // 2
         self.aplicar_tamano()
         self.guardar_config()
 
     def aplicar_tamano(self):
-        self.ancho = TAMANOS[self.config["tamano"]]
-        self.alto = round(self.ancho * PROPORCION)
+        self.lado = TAMANOS[self.config["tamano"]]
+        self.ancho = self.alto = self.lado
         self.globo_dibujado = None
         x0, y0, ancho, alto = area_pantallas()
         x, y = self.config["x"], self.config["y"]
         if x is None:
-            x = self.raiz.winfo_screenwidth() - self.ancho - 40
-            y = self.raiz.winfo_screenheight() - self.alto - 120
+            x = self.raiz.winfo_screenwidth() - self.lado - 40
+            y = self.raiz.winfo_screenheight() - self.lado - 120
         # Si se desconectó un monitor, vuelve a una zona visible.
-        self.config["x"] = max(x0, min(x, x0 + ancho - self.ancho))
-        self.config["y"] = max(y0, min(y, y0 + alto - self.alto))
-        self.ondas.redimensionar(self.ancho, self.alto)
-        self.ventana.redimensionar(self.ancho, self.alto)
+        self.config["x"] = max(x0, min(x, x0 + ancho - self.lado))
+        self.config["y"] = max(y0, min(y, y0 + alto - self.lado))
+        self.esfera.redimensionar(self.lado)
+        self.ventana.redimensionar(self.lado, self.lado)
         self.colocar()
 
     def colocar(self):
-        self.raiz.geometry(f"{self.ancho}x{self.alto}+{self.config['x']}+{self.config['y']}")
+        self.raiz.geometry(f"{self.lado}x{self.lado}+{self.config['x']}+{self.config['y']}")
 
     def mantener_encima(self):
         """Minecraft sin bordes puede taparlo al recuperar el foco."""
-        self.raiz.attributes("-topmost", True)
-        self.raiz.lift()
-        if self.globo.state() == "normal":
-            self.globo.lift()
+        if self.config["en_pantalla"]:
+            self.raiz.attributes("-topmost", True)
+            self.raiz.lift()
+            if self.globo.state() == "normal":
+                self.globo.lift()
         self.raiz.after(2000, self.mantener_encima)
 
     # ------------------------------------------------------------------ Arrastre
@@ -428,6 +493,7 @@ class VoiceOrb:
         self.config["y"] = evento.y_root - self.ancla[1]
         self.colocar()
         self.globo_dibujado = None
+
     # ------------------------------------------------------------------ Mensajes
     def procesar_mensajes(self, ahora):
         while True:
@@ -435,6 +501,7 @@ class VoiceOrb:
                 mensaje = self.buzon.get_nowait()
             except queue.Empty:
                 return
+            self.retransmisor.publicar(mensaje)
             clave, _, valor = mensaje.partition(":")
             if clave == "EMOCION":
                 self.alerta = valor == "ALERTA"
@@ -465,8 +532,9 @@ class VoiceOrb:
         dt = min(ahora - self.ultimo_cuadro, 0.1)
         self.ultimo_cuadro = ahora
         self.procesar_mensajes(ahora)
-        self.ventana.pintar(self.ondas.dibujar(self.estado(), dt), self.config["x"], self.config["y"])
-        self.actualizar_globo(ahora)
+        if self.config["en_pantalla"]:
+            self.ventana.pintar(self.esfera.dibujar(self.estado(), dt), self.config["x"], self.config["y"])
+            self.actualizar_globo(ahora)
         gastado = (time.monotonic() - ahora) * 1000
         self.raiz.after(max(1, round(1000 / FPS - gastado)), self.cuadro)
 
@@ -491,7 +559,7 @@ class VoiceOrb:
             return
         # El texto aparece letra a letra, a ritmo de subtítulo.
         letras = min(len(self.texto), int((ahora - self.texto_desde) * 38) + 1)
-        clave = (self.texto, letras, self.ondas.color_borde())
+        clave = (self.texto, letras, self.esfera.color_borde())
         if clave != self.globo_dibujado:
             self.dibujar_globo(letras, clave[2])
             self.globo_dibujado = clave
@@ -499,9 +567,9 @@ class VoiceOrb:
     def dibujar_globo(self, letras, borde):
         lienzo = self.lienzo
         lienzo.delete("all")
-        ancho_texto = round(self.ancho * 1.15)
+        ancho_texto = round(max(240, self.lado * 1.4))
         margen, pico = 16, 12
-        fuente = ("Segoe UI Semibold", -max(14, round(self.ancho * 0.06)))
+        fuente = ("Segoe UI Semibold", -max(14, round(self.lado * 0.075)))
 
         # Se mide el texto completo para que el globo no cambie de tamaño mientras se escribe.
         medida = lienzo.create_text(0, 0, text=self.texto, font=fuente, width=ancho_texto, anchor="nw")
@@ -521,8 +589,8 @@ class VoiceOrb:
         )
 
         w, h = ancho + pico + 4, alto + 4
-        x = self.config["x"] - w if a_la_izquierda else self.config["x"] + self.ancho
-        y = max(y0, min(self.config["y"] + (self.alto - h) // 2, y0 + total_alto - h))
+        x = self.config["x"] - w if a_la_izquierda else self.config["x"] + self.lado
+        y = max(y0, min(self.config["y"] + (self.lado - h) // 2, y0 + total_alto - h))
         self.globo.geometry(f"{w}x{h}+{x}+{y}")
         if self.globo.state() != "normal":
             self.globo.deiconify()
