@@ -1,13 +1,28 @@
-"""Luna AI - Orbe de voz: un círculo de luz flotante, con subtítulos, encima de Minecraft.
+"""Luna AI - Orbe de voz: esfera de partículas flotante con los subtítulos debajo, encima de Minecraft.
 
   Click izquierdo + arrastrar : mover (recuerda la posición)
-  Click derecho               : menú (globo, tamaño, cerrar)
+  Click derecho               : menú (subtítulos, tamaño, fondo, cerrar)
 
-Para el directo (TikTok LIVE Studio u OBS) el mismo orbe se sirve como página con fondo transparente:
-  http://127.0.0.1:8090/orbe   ->  LIVE Studio: fuente «Enlace» (Link) · OBS: fuente «Navegador»
-Así no hace falta capturar la ventana (las ventanas transparentes sin marco suelen dar error al capturarlas).
+Para el directo, captura esta ventana ("Luna Orbe") con "Captura de ventana" en TikTok LIVE Studio u OBS.
+El fondo "oscuro" (o "verde", para quitarlo con chroma key) se captura siempre; el "transparente" queda más
+bonito en tu pantalla, pero algunos programas no pueden capturarlo.
 
 Minecraft debe estar en modo ventana o pantalla completa sin bordes.
+
+La esfera es una adaptación a Python de "Particles Orb", de VoiceOrbs (https://github.com/amunozdev/voiceorbs).
+Copyright (c) 2026 Alexis Munoz, licencia MIT:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+  and associated documentation files (the "Software"), to deal in the Software without
+  restriction, including without limitation the rights to use, copy, modify, merge, publish,
+  distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+  Software is furnished to do so, subject to the following conditions: The above copyright notice
+  and this permission notice shall be included in all copies or substantial portions of the
+  Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+  INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE
+  AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+  DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 """
 
 import asyncio
@@ -20,43 +35,43 @@ import threading
 import time
 import tkinter as tk
 from ctypes import wintypes
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
 import websockets
+from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 NOMBRE = os.environ.get("ASISTENTE_NOMBRE", "").strip() or "Luna"
 
 URI_BOT = os.environ.get("LUNA_WS", "ws://localhost:8080")
-CARPETA = Path(__file__).resolve().parent
-ARCHIVO_CONFIG = Path(os.environ.get("LUNA_ORB_CONFIG", CARPETA / "orb_config.json"))
-PAGINA_DIRECTO = CARPETA / "orbe.html"
-PUERTO_WEB = int(os.environ.get("LUNA_ORB_WEB", "8090"))
+ARCHIVO_CONFIG = Path(os.environ.get("LUNA_ORB_CONFIG", Path(__file__).resolve().parent / "orb_config.json"))
 
-TAMANOS = {"Pequeño": 140, "Mediano": 200, "Grande": 280}  # lado del orbe en píxeles
+TAMANOS = {"Pequeño": 140, "Mediano": 200, "Grande": 280}  # lado de la esfera (a escala 100 %)
+FONDOS = {"oscuro": (12, 14, 21), "verde": (0, 255, 0), "transparente": None}
+ANCHO_TEXTO = 1.7   # ancho de la ventana respecto a la esfera (para que quepan los subtítulos)
+ALTO_TEXTO = 0.5    # alto de la zona de subtítulos respecto a la esfera
 FPS = 40
-OCULTAR_GLOBO_S = 6.0
+OCULTAR_TEXTO_S = 6.0
 
-# Degradado del anillo por estado: (color inicial, color final)
-CIAN_FUCSIA = ((34, 211, 238), (232, 121, 249))
-COLORES = {
-    "NORMAL": CIAN_FUCSIA,
-    "ESCUCHANDO": CIAN_FUCSIA,
-    "HABLANDO": CIAN_FUCSIA,
-    "ALERTA": ((251, 113, 133), (244, 63, 94)),
-    "DESCONECTADO": ((128, 140, 150), (160, 150, 165)),
-}
-# Por estado: deformación del borde (base y con la voz), giro del color, brillo, respiración y temblor.
-NOMBRES = ("amp", "amp_nivel", "giro", "brillo", "respira", "temblor")
+# Colores de la esfera (los de VoiceOrbs: lila -> índigo) y los de alerta.
+COLOR_DESDE, COLOR_HASTA = (240, 171, 252), (129, 140, 248)
+ALERTA_DESDE, ALERTA_HASTA = (251, 113, 133), (244, 63, 94)
+
+# Parámetros de cada estado (los de "Particles Orb"). Nuestros estados -> los del orbe:
+# NORMAL = idle, ESCUCHANDO = listening, HABLANDO = speaking, ALERTA = error, DESCONECTADO = connecting (anillo).
+NOMBRES = ("spin", "breathe", "drift", "ripple", "swell", "flow", "swirl", "pulse", "pulse_rate", "ring", "jitter", "shake", "alpha")
 PARAMETROS = {
-    "NORMAL": (0.006, 0.0, 0.35, 0.8, 0.018, 0.0),
-    "ESCUCHANDO": (0.01, 0.02, 0.9, 1.0, 0.01, 0.0),
-    "HABLANDO": (0.012, 0.03, 1.3, 1.0, 0.01, 0.0),
-    "ALERTA": (0.025, 0.015, 2.4, 1.0, 0.0, 0.6),
-    "DESCONECTADO": (0.004, 0.0, 0.15, 0.4, 0.008, 0.0),
+    "NORMAL": (0.14, 0.05, 1, 0, 0.04, 0, 0, 0, 1, 0, 0, 0, 0.72),
+    "ESCUCHANDO": (0.55, 0.012, 0, 1, 0.12, 0, 0, 0, 1, 0, 0, 0, 0.92),
+    "HABLANDO": (0.24, 0.01, 0, 0, 0.06, 1, 1, 0, 1, 0, 0.6, 0, 0.94),
+    "ALERTA": (0.08, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0.7, 1, 0.85),
+    "DESCONECTADO": (0.3, 0.02, 0.2, 0, 0, 0, 0, 0.06, 0.5, 1, 0, 0, 0.8),
 }
-VELOCIDAD_CAMBIO = {"NORMAL": 5, "DESCONECTADO": 5, "ALERTA": 10}  # el resto, 14
+VELOCIDAD_CAMBIO = 6  # rapidez con que se mezcla un estado con el siguiente
+
+N = 720
+ANGULO_X = 0.32
+DOS_PI = math.pi * 2
 
 
 def acercar(actual, meta, ritmo, dt):
@@ -67,31 +82,37 @@ def onda(x):
     return 0.5 - 0.5 * math.cos(x)
 
 
-class Esfera:
-    """Orbe circular: anillo de luz que se ondula con la voz, halo, interior translúcido y núcleo.
+class Particulas:
+    """Esfera de 720 puntos (espiral de Fibonacci) que gira, respira y reacciona a la voz.
 
-    Cada cuadro es una imagen BGRA con alfa premultiplicado (lo que espera Windows).
+    Devuelve cada cuadro como luz (RGB premultiplicada) y opacidad, con mezcla aditiva como el original.
     """
 
-    RADIO = 0.30                      # radio del anillo, en fracción del lado
-    ONDAS = ((3, 1.0, 1.1), (5, 0.6, -1.6), (7, 0.35, 2.3))  # (lóbulos, peso, velocidad)
-
     def __init__(self):
+        i = np.arange(N, dtype=np.float32)
+        y = 1 - (i / (N - 1)) * 2
+        r = np.sqrt(1 - y * y)
+        theta = math.pi * (3 - math.sqrt(5)) * i
+        self.sx, self.sy, self.sz = np.cos(theta) * r, y, np.sin(theta) * r
+        self.anillo = (i * 0.61803398875) % 1
+        self.semilla = ((i * 0.7548776662) % 1) * DOS_PI
+        self.tono = ((i * 0.5436890126) % 1)
+        tono_cubeta = (np.minimum(5, np.floor(self.tono * 6)) + 0.5) / 6  # 6 tonos, como el original
+        self.mezcla_tono = tono_cubeta[:, None].astype(np.float32)
         self.tabla = {e: np.array(v, dtype=np.float64) for e, v in PARAMETROS.items()}
-        self.colores = {e: np.array(v, dtype=np.float64) / 255 for e, v in COLORES.items()}
         self.pesos = {e: float(e == "DESCONECTADO") for e in PARAMETROS}
-        self.fase = self.giro = self.nivel = 0.0
-        self.fases = [0.0, 2.1, 4.2]
+        self.reloj = self.reloj_pulso = self.giro = self.fase_anillo = self.nivel = 0.0
 
-    def redimensionar(self, lado):
-        centro = (lado - 1) / 2
-        y, x = np.mgrid[0:lado, 0:lado].astype(np.float32)
-        self.dist = np.hypot(x - centro, y - centro) / lado   # 0 en el centro, 0.5 en el borde
-        self.ang = np.arctan2(y - centro, x - centro)
-        self.senos = [(np.sin(n * self.ang), np.cos(n * self.ang)) for n, _p, _v in self.ONDAS]
-        self.px = 1 / lado
-        # Casi invisible, pero con alfa > 0 dentro del círculo: así se puede agarrar con el ratón.
-        self.agarre = np.where(self.dist < 0.42, 2 / 255, 0).astype(np.float32)
+    def redimensionar(self, lado, escala):
+        self.lado = lado
+        self.escala = escala
+        k = max(2, math.ceil(2.4 * escala) + 1)
+        oy, ox = np.mgrid[-k:k + 1, -k:k + 1]
+        self.desp_x, self.desp_y = ox.ravel(), oy.ravel()
+        centro = lado / 2
+        yy, xx = np.mgrid[0:lado, 0:lado]
+        # Casi invisible, pero con opacidad > 0 dentro del círculo: así se puede agarrar con el ratón.
+        self.agarre = np.where(np.hypot(xx - centro, yy - centro) < centro * 0.8, 2 / 255, 0).astype(np.float32)
 
     @staticmethod
     def energia(estado, t):
@@ -99,73 +120,186 @@ class Esfera:
             return 0.4 + 0.32 * onda(t * 17) + 0.18 * onda(t * 8.2 + 3)
         if estado == "HABLANDO":
             return 0.3 + 0.24 * onda(t * 12.4) + 0.16 * onda(t * 6 + 1.2)
-        return 0.2 if estado == "ALERTA" else 0.0
+        return 0.0
 
-    def avanzar(self, estado, dt):
-        """Mezcla los estados de forma continua: nunca hay saltos entre animaciones."""
-        ritmo = VELOCIDAD_CAMBIO.get(estado, 14)
+    def dibujar(self, estado, dt):
         for e in self.pesos:
-            self.pesos[e] = acercar(self.pesos[e], float(e == estado), ritmo, dt)
+            self.pesos[e] = acercar(self.pesos[e], float(e == estado), VELOCIDAD_CAMBIO, dt)
         total = sum(self.pesos.values())
         for e in self.pesos:
             self.pesos[e] /= total
-        self.fase += dt
-        meta = sum(p * self.energia(e, self.fase) for e, p in self.pesos.items())
-        self.nivel = acercar(self.nivel, meta, 14 if meta > self.nivel else 4, dt)
         p = dict(zip(NOMBRES, sum(self.pesos[e] * self.tabla[e] for e in self.pesos).tolist()))
-        self.giro += dt * p["giro"]
-        for i, (_n, _peso, velocidad) in enumerate(self.ONDAS):
-            self.fases[i] += dt * velocidad * (0.6 + 2.2 * self.nivel)
-        return p
+        meta = sum(w * self.energia(e, self.reloj) for e, w in self.pesos.items())
+        self.nivel = acercar(self.nivel, meta, 14 if meta > self.nivel else 4, dt)
+        nivel = self.nivel
 
-    def paleta(self):
-        a, b = sum(self.pesos[e] * self.colores[e] for e in self.pesos)
-        return a, b
+        self.reloj += dt
+        self.reloj_pulso += dt * p["pulse_rate"]
+        self.giro += dt * p["spin"] * (1 + p["ripple"] * nivel * 1.8)
+        self.fase_anillo = (self.fase_anillo + dt * 0.7) % DOS_PI
+        t, pt = self.reloj + 1.7, self.reloj_pulso + 1.7
+        lado, esc = self.lado, self.escala
+        centro = lado / 2
+        pequeno = min(1, lado / esc / 140)
+        escala_punto = (0.55 + 0.45 * pequeno) * esc
+        escala_alfa = pequeno * pequeno
+        radio_base = centro * 0.62
 
-    def dibujar(self, estado, dt):
-        p = self.avanzar(estado, dt)
-        a, b = self.paleta()
-        # Forma del borde: tres ondas alrededor del círculo; con la voz crecen y giran más rápido.
-        amplitud = p["amp"] + p["amp_nivel"] * self.nivel
-        if p["temblor"]:
-            amplitud *= 1 + p["temblor"] * (0.6 * math.sin(self.fase * 31) + 0.4 * math.sin(self.fase * 47))
-        deformacion = 0
-        for (seno, coseno), (_n, peso, _v), fase in zip(self.senos, self.ONDAS, self.fases):
-            deformacion = deformacion + peso * (seno * math.cos(fase) + coseno * math.sin(fase))
-        respira = p["respira"] * math.sin(self.fase * 1.7)
-        radio = self.RADIO * (1 + respira + 0.09 * self.nivel)  # con la voz, late + amplitud * self.RADIO * deformacion
-        d = self.dist - radio  # distancia (con signo) al anillo
+        latido = math.sin(pt * 2.6) * 0.5 + 0.5
+        contraccion = p["pulse"] * (0.06 + 0.12 * latido ** 3)
+        radio = radio_base * (1 + p["breathe"] * math.sin(t * 1.1) + nivel * p["swell"] - contraccion)
+        temblor = p["shake"] * radio * 0.05
+        temblor_x = temblor * (math.sin(t * 26) + 0.5 * math.sin(t * 15.7))
+        temblor_y = temblor * (math.cos(t * 22.5) + 0.5 * math.sin(t * 13.1))
+        deriva = p["drift"] * radio * 0.055
+        agitacion = p["jitter"] * radio * (0.012 + nivel * 0.07)
+        ondulacion = p["ripple"] * (0.04 + nivel * 0.22)
+        pulso = p["pulse"] * 0.16 * (0.4 + 0.6 * latido)
+        flujo = p["flow"] * (0.18 + nivel * 0.4)
+        remolino = p["swirl"] * (0.35 + nivel * 0.9)
+        peso_anillo = min(1.0, max(0.0, p["ring"]))
+        respiro_anillo = 1 + p["pulse"] * 0.4 * math.sin(pt * 2.6)
 
-        brillo = p["brillo"]
-        anillo = np.exp(-(d / (2.2 * self.px)) ** 2) * brillo
-        anillo2 = np.exp(-((self.dist - radio * 0.8) / (1.4 * self.px)) ** 2) * (0.35 * brillo)
-        halo = np.exp(-(np.maximum(d, 0) / 0.055) ** 2) * (0.38 * brillo) * (self.dist > radio * 0.9)
-        interior = np.clip(0.5 - d / self.px, 0, 1) * (0.2 + 0.1 * self.nivel)
-        nucleo = np.exp(-(self.dist / (0.07 + 0.05 * self.nivel)) ** 2) * (0.45 + 0.45 * self.nivel) * brillo
+        sx, sy, sz, semilla = self.sx, self.sy, self.sz, self.semilla
+        giro = self.giro + remolino * np.sin(sy * 2.4 + t * 1.6) if remolino > 0.002 else self.giro
+        cos_y, sen_y = np.cos(giro), np.sin(giro)
+        x1 = sx * cos_y - sz * sen_y
+        z1 = sx * sen_y + sz * cos_y
+        y1 = sy * math.cos(ANGULO_X) - z1 * math.sin(ANGULO_X)
+        z2 = sy * math.sin(ANGULO_X) + z1 * math.cos(ANGULO_X)
+        profundidad = (z2 + 1) / 2
+        perspectiva = 0.65 + profundidad * 0.45
+        radio_punto = np.full(N, radio, dtype=np.float32)
+        if ondulacion > 0.002:
+            radio_punto *= 1 + ondulacion * (0.5 + 0.5 * np.sin(sy * 4.5 - t * 6.5))
+        if pulso > 0.002:
+            radio_punto *= 1 - pulso * (0.5 + 0.5 * np.sin(self.anillo * DOS_PI + pt * 3.1))
+        if flujo > 0.002:
+            corriente = 0.5 + 0.5 * np.sin(semilla * 3 - t * 3.4)
+            radio_punto *= 1 - flujo * corriente * corriente
+        ox = np.full(N, temblor_x, dtype=np.float32)
+        oy = np.full(N, temblor_y, dtype=np.float32)
+        if deriva > 0.01:
+            ox += deriva * (np.sin(t * 0.55 + semilla * 3.7) + 0.5 * np.sin(t * 1.3 + semilla * 1.3))
+            oy += deriva * (np.cos(t * 0.62 + semilla * 2.9) + 0.5 * np.sin(t * 1.05 + semilla * 5.1))
+        if agitacion > 0.01:
+            ox += agitacion * np.sin(t * 14 + semilla * 9.3)
+            oy += agitacion * np.cos(t * 17 + semilla * 6.1)
+        x = centro + x1 * radio_punto * perspectiva + ox
+        y = centro + y1 * radio_punto * perspectiva + oy
+        alfa = 0.12 + profundidad * profundidad * 0.78
+        punto = 0.6 + profundidad * 1.5
+        if peso_anillo > 0.004:
+            angulo = np.arange(N) / N * DOS_PI + self.fase_anillo + 0.05 * np.sin(t * 1.3 + semilla)
+            radio_anillo = centro * (0.58 + 0.13 * self.anillo) * (1 + 0.05 * np.sin(t + semilla * 1.7)) * respiro_anillo
+            x += (centro + np.cos(angulo) * radio_anillo - x) * peso_anillo
+            y += (centro + np.sin(angulo) * radio_anillo - y) * peso_anillo
+            alfa += (0.35 + self.tono * 0.5 - alfa) * peso_anillo
+            punto += (0.75 + self.tono * 0.9 - punto) * peso_anillo
+        radio_dibujo = punto * escala_punto
+        alfa = np.clip(alfa * escala_alfa * p["alpha"], 0, 1)
 
-        # Color según el ángulo: el degradado cian -> fucsia gira alrededor del anillo.
-        t = (0.5 + 0.5 * np.sin(self.ang + self.giro))[..., None]
-        color = a * (1 - t) + b * t
-        fondo = color * 0.35 + 0.02  # interior oscuro con el tinte del color
+        # Color de cada punto: su tono entre lila e índigo (o rojo en alerta).
+        alerta = self.pesos["ALERTA"]
+        desde = np.array([c + (d - c) * alerta for c, d in zip(COLOR_DESDE, ALERTA_DESDE)], dtype=np.float32) / 255
+        hasta = np.array([c + (d - c) * alerta for c, d in zip(COLOR_HASTA, ALERTA_HASTA)], dtype=np.float32) / 255
+        colores = desde + (hasta - desde) * self.mezcla_tono
 
-        luz = (color * (anillo + anillo2 + halo)[..., None] + fondo * interior[..., None]
-               + (color * 0.4 + 0.6) * nucleo[..., None])
-        alfa = np.clip(anillo + anillo2 + halo + interior + nucleo, 0, 1)
-        alfa = np.maximum(alfa, self.agarre)
-        np.clip(luz, 0, 1, out=luz)
-        imagen = np.empty(alfa.shape + (4,), dtype=np.uint8)
-        for destino, origen in enumerate((2, 1, 0)):
-            imagen[..., destino] = np.minimum(luz[..., origen], alfa) * 255
-        imagen[..., 3] = np.ceil(alfa * 255)
-        return imagen
+        # Cada punto es un disco suavizado que suma luz (como globalCompositeOperation = "lighter").
+        celda_x = np.floor(x).astype(np.int32)[:, None] + self.desp_x
+        celda_y = np.floor(y).astype(np.int32)[:, None] + self.desp_y
+        distancia = np.hypot(celda_x + 0.5 - x[:, None], celda_y + 0.5 - y[:, None])
+        cobertura = np.clip(radio_dibujo[:, None] - distancia + 0.5, 0, 1) * alfa[:, None]
+        dentro = (celda_x >= 0) & (celda_x < lado) & (celda_y >= 0) & (celda_y < lado) & (cobertura > 0)
+        indice = (celda_y * lado + celda_x)[dentro]
+        peso = cobertura[dentro]
+        de_quien = np.nonzero(dentro)[0]
+        total = lado * lado
+        opacidad = np.bincount(indice, weights=peso, minlength=total)
+        luz = np.stack([np.bincount(indice, weights=peso * colores[de_quien, c], minlength=total) for c in range(3)], axis=-1)
+        opacidad = np.clip(opacidad, 0, 1).reshape(lado, lado).astype(np.float32)
+        luz = np.minimum(np.clip(luz, 0, 1).reshape(lado, lado, 3).astype(np.float32), opacidad[..., None])
+        return luz, opacidad
 
-    def color_borde(self):
-        a, b = self.paleta()
-        medio = (a + b) / 2
-        return "#%02x%02x%02x" % tuple(round(float(c) * 255) for c in medio)
+    def color_medio(self):
+        alerta = self.pesos["ALERTA"]
+        return tuple(round(((a + (c - a) * alerta) + (b + (d - b) * alerta)) / 2)
+                     for a, b, c, d in zip(COLOR_DESDE, COLOR_HASTA, ALERTA_DESDE, ALERTA_HASTA))
 
 
-# ------------------------------------------------- Transparencia por píxel (Win32)
+class Subtitulos:
+    """Texto debajo de la esfera, letra a letra, en un recuadro oscuro (como subtítulos de directo)."""
+
+    def __init__(self):
+        self.clave = None
+        self.capa = None
+
+    def preparar(self, ancho, alto, escala):
+        self.ancho, self.alto = ancho, alto
+        self.margen = round(8 * escala)
+        # Que quepan siempre 3 líneas: se prueba la letra más grande que entra.
+        for tamano in range(max(12, round(alto * 0.25)), 9, -1):
+            try:
+                self.fuente = ImageFont.truetype("seguisb.ttf", tamano)  # Segoe UI Semibold
+            except OSError:
+                self.fuente = ImageFont.load_default()
+                break
+            if 3 * self._alto_linea() + 2 * self.margen <= alto:
+                break
+        self.clave = None
+
+    def _alto_linea(self):
+        return self.fuente.getbbox("Áy")[3] + round(self.margen * 0.3)
+
+    def _lineas(self, texto):
+        """Reparte el texto completo en líneas: así no salta de sitio mientras se escribe."""
+        medir = ImageDraw.Draw(Image.new("L", (1, 1)))
+        maximo = self.ancho - 4 * self.margen
+        lineas, actual = [], ""
+        for palabra in texto.split():
+            prueba = f"{actual} {palabra}".strip()
+            if medir.textlength(prueba, font=self.fuente) <= maximo or not actual:
+                actual = prueba
+            else:
+                lineas.append(actual)
+                actual = palabra
+        if actual:
+            lineas.append(actual)
+        return lineas
+
+    def capa_para(self, texto, letras, borde):
+        """RGBA (luz premultiplicada y opacidad) de la zona de subtítulos; None si no hay nada que mostrar."""
+        if not texto:
+            return None
+        clave = (texto, letras, borde)
+        if clave == self.clave:
+            return self.capa
+        lineas, mostradas, cuenta = self._lineas(texto), [], 0
+        for linea in lineas:
+            if cuenta >= letras:
+                break
+            mostradas.append(linea[:max(0, letras - cuenta)])
+            cuenta += len(linea) + 1
+        mostradas = mostradas[-3:]  # como subtítulos: se ven las 3 últimas líneas
+        imagen = Image.new("RGBA", (self.ancho, self.alto), (0, 0, 0, 0))
+        dibujo = ImageDraw.Draw(imagen)
+        alto_linea = self._alto_linea()
+        alto_caja = alto_linea * max(1, len(lineas[:3])) + 2 * self.margen
+        y0 = max(0, (self.alto - alto_caja) // 2)
+        dibujo.rounded_rectangle((self.margen, y0, self.ancho - self.margen - 1, y0 + alto_caja), radius=self.margen * 1.4,
+                                 fill=(12, 10, 24, 215), outline=borde + (255,), width=max(2, self.margen // 5))
+        for i, linea in enumerate(mostradas):
+            ancho_linea = dibujo.textlength(linea, font=self.fuente)
+            dibujo.text(((self.ancho - ancho_linea) / 2, y0 + self.margen + i * alto_linea), linea, font=self.fuente,
+                        fill=(245, 242, 255, 255))
+        rgba = np.asarray(imagen, dtype=np.float32) / 255
+        opacidad = rgba[..., 3]
+        self.capa = (rgba[..., :3] * opacidad[..., None], opacidad)
+        self.clave = clave
+        return self.capa
+
+
+# ------------------------------------------------- Ventana (Win32: estilos y transparencia)
 class BLENDFUNCTION(ctypes.Structure):
     _fields_ = [("op", ctypes.c_byte), ("flags", ctypes.c_byte), ("alfa", ctypes.c_ubyte), ("formato", ctypes.c_byte)]
 
@@ -184,6 +318,7 @@ gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
 user32.GetAncestor.restype = wintypes.HWND
 user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.GetWindowLongW.restype = ctypes.c_long
 user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
 user32.UpdateLayeredWindow.argtypes = [
     wintypes.HWND, wintypes.HDC, ctypes.POINTER(wintypes.POINT), ctypes.POINTER(wintypes.SIZE), wintypes.HDC,
@@ -200,20 +335,31 @@ gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
 gdi32.SelectObject.restype = wintypes.HGDIOBJ
 gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
 
-GWL_EXSTYLE, WS_EX_LAYERED, GA_ROOT, ULW_ALPHA = -20, 0x80000, 2, 2
+GWL_EXSTYLE, GA_ROOT, ULW_ALPHA = -20, 2, 2
+WS_EX_TOOLWINDOW, WS_EX_APPWINDOW, WS_EX_LAYERED = 0x80, 0x40000, 0x80000
+
+
+def ventana_raiz(widget):
+    widget.update_idletasks()
+    return user32.GetAncestor(widget.winfo_id(), GA_ROOT)
+
+
+def hacer_capturable(hwnd, transparente):
+    """Ventana "de aplicación" (no de herramienta): así sale en la lista de "Captura de ventana"."""
+    estilo = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+    estilo = (estilo & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW
+    estilo = estilo | WS_EX_LAYERED if transparente else estilo & ~WS_EX_LAYERED
+    user32.SetWindowLongW(hwnd, GWL_EXSTYLE, estilo)
+    return estilo
 
 
 class VentanaTranslucida:
-    """Pinta imágenes BGRA en una ventana de tkinter conservando el alfa de cada píxel."""
+    """Pinta imágenes BGRA en la ventana conservando la opacidad de cada píxel (fondo transparente)."""
 
-    def __init__(self, ventana):
-        ventana.update_idletasks()
-        self.hwnd = user32.GetAncestor(ventana.winfo_id(), GA_ROOT)
-        estilo = user32.GetWindowLongW(self.hwnd, GWL_EXSTYLE)
-        user32.SetWindowLongW(self.hwnd, GWL_EXSTYLE, estilo | WS_EX_LAYERED)
+    def __init__(self, hwnd):
+        self.hwnd = hwnd
         self.dc = gdi32.CreateCompatibleDC(None)
         self.mapa = None
-        self.original = None
 
     def redimensionar(self, ancho, alto):
         cabecera = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), ancho, -alto, 1, 32)  # alto negativo: de arriba abajo
@@ -221,22 +367,19 @@ class VentanaTranslucida:
         mapa = gdi32.CreateDIBSection(self.dc, ctypes.byref(cabecera), 0, ctypes.byref(bits), None, 0)
         if not mapa:
             raise ctypes.WinError(ctypes.get_last_error())
-        anterior = gdi32.SelectObject(self.dc, mapa)
+        gdi32.SelectObject(self.dc, mapa)
         if self.mapa:
             gdi32.DeleteObject(self.mapa)
-        else:
-            self.original = anterior
         self.mapa = mapa
         memoria = (ctypes.c_ubyte * (ancho * alto * 4)).from_address(bits.value)
         self.pixeles = np.frombuffer(memoria, dtype=np.uint8).reshape(alto, ancho, 4)
         self.tamano = wintypes.SIZE(ancho, alto)
 
-    def pintar(self, imagen, x, y):
-        self.pixeles[:] = imagen
-        mezcla = BLENDFUNCTION(0, 0, 255, 1)
+    def pintar(self, bgra, x, y):
+        self.pixeles[:] = bgra
         user32.UpdateLayeredWindow(
             self.hwnd, None, ctypes.byref(wintypes.POINT(x, y)), ctypes.byref(self.tamano), self.dc,
-            ctypes.byref(wintypes.POINT(0, 0)), 0, ctypes.byref(mezcla), ULW_ALPHA,
+            ctypes.byref(wintypes.POINT(0, 0)), 0, ctypes.byref(BLENDFUNCTION(0, 0, 255, 1)), ULW_ALPHA,
         )
 
 
@@ -269,127 +412,37 @@ class ClienteBot(threading.Thread):
             await asyncio.sleep(3)
 
 
-# ------------------------------------------------------ Página para el directo
-class Retransmisor:
-    """Reenvía a la página del directo (EventSource) lo que dice y hace Luna. Solo lectura: no acepta órdenes."""
-
-    def __init__(self):
-        self.oyentes = []
-        self.estado = {"CONEXION": "0", "HABLANDO": "0", "ESCUCHANDO": "0", "EMOCION": "NORMAL"}
-        self.ultima_frase = ("", 0.0)  # si la página se abre a mitad de una frase, también la ve
-        self.cerrojo = threading.Lock()
-
-    def publicar(self, mensaje):
-        clave, _, valor = mensaje.partition(":")
-        if clave in self.estado:
-            self.estado[clave] = valor
-        elif clave == "DECIR":
-            self.ultima_frase = (mensaje, time.monotonic())
-        if clave not in self.estado and clave != "DECIR":
-            return  # la página solo necesita el estado y los subtítulos
-        with self.cerrojo:
-            for oyente in self.oyentes:
-                oyente.put(mensaje)
-
-    def suscribir(self):
-        cola = queue.Queue(maxsize=200)
-        for clave, valor in self.estado.items():
-            cola.put(f"{clave}:{valor}")
-        frase, cuando = self.ultima_frase
-        if frase and time.monotonic() - cuando < OCULTAR_GLOBO_S:
-            cola.put("FRASE:" + frase.partition(":")[2])  # ya empezada: la página la muestra entera
-        with self.cerrojo:
-            self.oyentes.append(cola)
-        return cola
-
-    def baja(self, cola):
-        with self.cerrojo:
-            if cola in self.oyentes:
-                self.oyentes.remove(cola)
-
-
-def servir_pagina(retransmisor):
-    """http://127.0.0.1:8090/orbe (solo este PC). Devuelve el servidor o None si el puerto está ocupado."""
-
-    class Manejador(BaseHTTPRequestHandler):
-        def log_message(self, *_a):
-            pass
-
-        def do_GET(self):
-            ruta = self.path.split("?")[0]
-            if ruta in ("/", "/orbe"):
-                datos = PAGINA_DIRECTO.read_bytes().replace(b"{{NOMBRE}}", NOMBRE.encode("utf-8"))
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(datos)
-            elif ruta == "/eventos":
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                cola = retransmisor.suscribir()
-                try:
-                    while True:
-                        try:
-                            mensaje = cola.get(timeout=15)
-                            self.wfile.write(f"data: {json.dumps(mensaje, ensure_ascii=False)}\n\n".encode("utf-8"))
-                        except queue.Empty:
-                            self.wfile.write(b": sigo aqui\n\n")  # mantiene viva la conexión
-                        self.wfile.flush()
-                except (OSError, ValueError):
-                    pass
-                finally:
-                    retransmisor.baja(cola)
-            else:
-                self.send_error(404)
-
-    try:
-        servidor = ThreadingHTTPServer(("127.0.0.1", PUERTO_WEB), Manejador)
-    except OSError as error:
-        print(f"[Orbe] No pude abrir la página del directo en el puerto {PUERTO_WEB}: {error}")
-        return None
-    servidor.daemon_threads = True
-    threading.Thread(target=servidor.serve_forever, daemon=True).start()
-    print(f"[Orbe] Página para el directo: http://127.0.0.1:{PUERTO_WEB}/orbe")
-    return servidor
-
-
 # -------------------------------------------------------------------------- Widget
 class VoiceOrb:
-    CLAVE = "#010203"  # color transparente del globo de texto
-    FONDO_GLOBO = "#0c0a18"
-
     def __init__(self):
         self.config = self.cargar_config()
         self.buzon = queue.Queue()
         self.conectado = self.alerta = self.hablando = self.escuchando = False
         self.texto = ""
         self.texto_desde = self.ultima_voz = 0.0
-        self.globo_dibujado = None
         self.ancla = (0, 0)
-        self.retransmisor = Retransmisor()
-        servir_pagina(self.retransmisor)
 
         self.raiz = tk.Tk()
-        self.raiz.title(f"{NOMBRE} Voice Orb")
+        self.raiz.title(f"{NOMBRE} Orbe")
         self.raiz.overrideredirect(True)
         self.raiz.attributes("-topmost", True)
-        self.raiz.configure(cursor="hand2")
-        self.esfera = Esfera()
-        self.ventana = VentanaTranslucida(self.raiz)
-        self.crear_globo()
+        self.raiz.configure(cursor="hand2", bg="#000000")
+        self.escala = self.raiz.winfo_fpixels("1i") / 96
+        self.lienzo = tk.Label(self.raiz, bd=0, highlightthickness=0, bg="#000000")
+        self.lienzo.pack()
+        self.particulas = Particulas()
+        self.subtitulos = Subtitulos()
+        self.hwnd = ventana_raiz(self.raiz)
+        self.translucida = None
         self.crear_menu()
         self.aplicar_tamano()
-        if not self.config["en_pantalla"]:
-            self.raiz.withdraw()  # solo para el directo: la página sigue funcionando
-            print("[Orbe] Oculto en tu pantalla: solo se ve en la página del directo.")
+        self.aplicar_fondo()
 
-        self.raiz.bind("<ButtonPress-1>", self.empezar_arrastre)
-        self.raiz.bind("<B1-Motion>", self.arrastrar)
-        self.raiz.bind("<ButtonRelease-1>", lambda _e: self.guardar_config())
-        self.raiz.bind("<ButtonPress-3>", self.abrir_menu)
+        for widget in (self.raiz, self.lienzo):
+            widget.bind("<ButtonPress-1>", self.empezar_arrastre)
+            widget.bind("<B1-Motion>", self.arrastrar)
+            widget.bind("<ButtonRelease-1>", lambda _e: self.guardar_config())
+            widget.bind("<ButtonPress-3>", self.abrir_menu)
 
         ClienteBot(self.buzon).start()
         self.ultimo_cuadro = time.monotonic()
@@ -399,7 +452,7 @@ class VoiceOrb:
     # ------------------------------------------------------------- Configuración
     @staticmethod
     def cargar_config():
-        config = {"x": None, "y": None, "tamano": "Mediano", "globo": True, "en_pantalla": True}
+        config = {"x": None, "y": None, "tamano": "Mediano", "globo": True, "fondo": "oscuro"}
         try:
             guardado = json.loads(ARCHIVO_CONFIG.read_text(encoding="utf-8"))
             config.update({k: v for k, v in guardado.items() if k in config})
@@ -407,6 +460,8 @@ class VoiceOrb:
             pass
         if config["tamano"] not in TAMANOS:
             config["tamano"] = "Mediano"
+        if config["fondo"] not in FONDOS:
+            config["fondo"] = "oscuro"
         if not all(isinstance(config[k], int) for k in ("x", "y")):
             config["x"] = config["y"] = None
         return config
@@ -421,18 +476,23 @@ class VoiceOrb:
             guardado.update(self.config)
             ARCHIVO_CONFIG.write_text(json.dumps(guardado, indent=2, ensure_ascii=False), encoding="utf-8")
         except OSError as error:
-            print(f"[Orbe] No pude guardar la posición: {error}")
+            print(f"[Orbe] No pude guardar la configuración: {error}")
 
-    # -------------------------------------------------------------- Menú y tamaño
+    # -------------------------------------------------------------- Menú, tamaño y fondo
     def crear_menu(self):
         self.var_globo = tk.BooleanVar(value=self.config["globo"])
         self.var_tamano = tk.StringVar(value=self.config["tamano"])
+        self.var_fondo = tk.StringVar(value=self.config["fondo"])
         self.menu = tk.Menu(self.raiz, tearoff=0)
-        self.menu.add_checkbutton(label="Mostrar globo de texto", variable=self.var_globo, command=self.cambiar_globo)
+        self.menu.add_checkbutton(label="Mostrar subtítulos", variable=self.var_globo, command=self.cambiar_globo)
         tamanos = tk.Menu(self.menu, tearoff=0)
         for nombre in TAMANOS:
             tamanos.add_radiobutton(label=nombre, value=nombre, variable=self.var_tamano, command=self.cambiar_tamano)
         self.menu.add_cascade(label="Tamaño", menu=tamanos)
+        fondos = tk.Menu(self.menu, tearoff=0)
+        for valor, texto in (("oscuro", "Oscuro (para capturar)"), ("verde", "Verde (chroma key)"), ("transparente", "Transparente")):
+            fondos.add_radiobutton(label=texto, value=valor, variable=self.var_fondo, command=self.cambiar_fondo)
+        self.menu.add_cascade(label="Fondo", menu=fondos)
         self.menu.add_separator()
         self.menu.add_command(label="Cerrar", command=self.raiz.destroy)
 
@@ -447,41 +507,66 @@ class VoiceOrb:
         self.guardar_config()
 
     def cambiar_tamano(self):
-        anterior = self.lado
+        anterior_ancho, anterior_alto = self.ancho, self.alto
         self.config["tamano"] = self.var_tamano.get()
-        nuevo = TAMANOS[self.config["tamano"]]
-        # Crece o encoge desde el centro.
-        self.config["x"] += (anterior - nuevo) // 2
-        self.config["y"] += (anterior - nuevo) // 2
         self.aplicar_tamano()
+        # Crece o encoge desde el centro.
+        self.config["x"] += (anterior_ancho - self.ancho) // 2
+        self.config["y"] += (anterior_alto - self.alto) // 2
+        self.colocar()
+        self.guardar_config()
+
+    def cambiar_fondo(self):
+        self.config["fondo"] = self.var_fondo.get()
+        self.aplicar_fondo()
         self.guardar_config()
 
     def aplicar_tamano(self):
-        self.lado = TAMANOS[self.config["tamano"]]
-        self.ancho = self.alto = self.lado
-        self.globo_dibujado = None
+        self.lado = round(TAMANOS[self.config["tamano"]] * self.escala)
+        self.ancho = round(self.lado * ANCHO_TEXTO)
+        self.alto_texto = round(self.lado * ALTO_TEXTO)
+        self.alto = self.lado + self.alto_texto
+        self.izquierda = (self.ancho - self.lado) // 2
+        self.particulas.redimensionar(self.lado, self.escala)
+        self.subtitulos.preparar(self.ancho, self.alto_texto, self.escala)
+        self.foto = ImageTk.PhotoImage(Image.new("RGB", (self.ancho, self.alto)))
+        self.lienzo.configure(image=self.foto, width=self.ancho, height=self.alto)
+        if self.translucida:
+            self.translucida.redimensionar(self.ancho, self.alto)
         x0, y0, ancho, alto = area_pantallas()
         x, y = self.config["x"], self.config["y"]
         if x is None:
-            x = self.raiz.winfo_screenwidth() - self.lado - 40
-            y = self.raiz.winfo_screenheight() - self.lado - 120
+            x = self.raiz.winfo_screenwidth() - self.ancho - 40
+            y = self.raiz.winfo_screenheight() - self.alto - 80
         # Si se desconectó un monitor, vuelve a una zona visible.
-        self.config["x"] = max(x0, min(x, x0 + ancho - self.lado))
-        self.config["y"] = max(y0, min(y, y0 + alto - self.lado))
-        self.esfera.redimensionar(self.lado)
-        self.ventana.redimensionar(self.lado, self.lado)
+        self.config["x"] = max(x0, min(x, x0 + ancho - self.ancho))
+        self.config["y"] = max(y0, min(y, y0 + alto - self.alto))
+        self.colocar()
+
+    def aplicar_fondo(self):
+        transparente = FONDOS[self.config["fondo"]] is None
+        # Tk vuelve a poner sus estilos al mostrar la ventana: se aplican los nuestros justo después.
+        self.raiz.withdraw()
+        hacer_capturable(self.hwnd, transparente)
+        self.raiz.deiconify()
+        self.raiz.after(50, lambda: hacer_capturable(self.hwnd, transparente))
+        if transparente:
+            self.translucida = VentanaTranslucida(self.hwnd)
+            self.translucida.redimensionar(self.ancho, self.alto)
+        else:
+            self.translucida = None
+            color = "#%02x%02x%02x" % FONDOS[self.config["fondo"]]
+            self.raiz.configure(bg=color)
+            self.lienzo.configure(bg=color)
         self.colocar()
 
     def colocar(self):
-        self.raiz.geometry(f"{self.lado}x{self.lado}+{self.config['x']}+{self.config['y']}")
+        self.raiz.geometry(f"{self.ancho}x{self.alto}+{self.config['x']}+{self.config['y']}")
 
     def mantener_encima(self):
         """Minecraft sin bordes puede taparlo al recuperar el foco."""
-        if self.config["en_pantalla"]:
-            self.raiz.attributes("-topmost", True)
-            self.raiz.lift()
-            if self.globo.state() == "normal":
-                self.globo.lift()
+        self.raiz.attributes("-topmost", True)
+        self.raiz.lift()
         self.raiz.after(2000, self.mantener_encima)
 
     # ------------------------------------------------------------------ Arrastre
@@ -492,7 +577,6 @@ class VoiceOrb:
         self.config["x"] = evento.x_root - self.ancla[0]
         self.config["y"] = evento.y_root - self.ancla[1]
         self.colocar()
-        self.globo_dibujado = None
 
     # ------------------------------------------------------------------ Mensajes
     def procesar_mensajes(self, ahora):
@@ -501,7 +585,6 @@ class VoiceOrb:
                 mensaje = self.buzon.get_nowait()
             except queue.Empty:
                 return
-            self.retransmisor.publicar(mensaje)
             clave, _, valor = mensaje.partition(":")
             if clave == "EMOCION":
                 self.alerta = valor == "ALERTA"
@@ -527,81 +610,45 @@ class VoiceOrb:
             return "HABLANDO"
         return "ALERTA" if self.alerta else "NORMAL"
 
+    def componer(self, ahora, dt):
+        """Cuadro completo: esfera arriba y subtítulos debajo. Devuelve (luz premultiplicada, opacidad)."""
+        luz = np.zeros((self.alto, self.ancho, 3), dtype=np.float32)
+        opacidad = np.zeros((self.alto, self.ancho), dtype=np.float32)
+        luz_esfera, opacidad_esfera = self.particulas.dibujar(self.estado(), dt)
+        zona = (slice(0, self.lado), slice(self.izquierda, self.izquierda + self.lado))
+        luz[zona] = luz_esfera
+        opacidad[zona] = np.maximum(opacidad_esfera, self.particulas.agarre)
+        if self.hablando:
+            self.ultima_voz = ahora
+        if self.config["globo"] and self.texto and ahora - self.ultima_voz < OCULTAR_TEXTO_S:
+            letras = min(len(self.texto), int((ahora - self.texto_desde) * 38) + 1)
+            capa = self.subtitulos.capa_para(self.texto, letras, self.particulas.color_medio())
+            if capa:
+                luz_texto, opacidad_texto = capa
+                abajo = slice(self.lado, self.alto)
+                luz[abajo] = luz_texto + luz[abajo] * (1 - opacidad_texto[..., None])
+                opacidad[abajo] = opacidad_texto + opacidad[abajo] * (1 - opacidad_texto)
+        return luz, opacidad
+
     def cuadro(self):
         ahora = time.monotonic()
         dt = min(ahora - self.ultimo_cuadro, 0.1)
         self.ultimo_cuadro = ahora
         self.procesar_mensajes(ahora)
-        if self.config["en_pantalla"]:
-            self.ventana.pintar(self.esfera.dibujar(self.estado(), dt), self.config["x"], self.config["y"])
-            self.actualizar_globo(ahora)
+        luz, opacidad = self.componer(ahora, dt)
+        fondo = FONDOS[self.config["fondo"]]
+        if fondo is None and self.translucida:
+            bgra = np.empty((self.alto, self.ancho, 4), dtype=np.uint8)
+            for destino, origen in enumerate((2, 1, 0)):
+                bgra[..., destino] = luz[..., origen] * 255
+            bgra[..., 3] = np.ceil(opacidad * 255)
+            self.translucida.pintar(bgra, self.config["x"], self.config["y"])
+        else:
+            color = np.array(fondo or (0, 0, 0), dtype=np.float32) / 255
+            rgb = luz + color * (1 - opacidad[..., None])
+            self.foto.paste(Image.fromarray((np.clip(rgb, 0, 1) * 255).astype(np.uint8)))
         gastado = (time.monotonic() - ahora) * 1000
         self.raiz.after(max(1, round(1000 / FPS - gastado)), self.cuadro)
-
-    # ------------------------------------------------------------ Globo de texto
-    def crear_globo(self):
-        self.globo = tk.Toplevel(self.raiz)
-        self.globo.title(f"{NOMBRE} Subtítulos")
-        self.globo.overrideredirect(True)
-        self.globo.configure(bg=self.CLAVE)
-        self.globo.attributes("-topmost", True, "-alpha", 0.86, "-transparentcolor", self.CLAVE)
-        self.globo.withdraw()
-        self.lienzo = tk.Canvas(self.globo, bg=self.CLAVE, highlightthickness=0)
-        self.lienzo.pack(fill="both", expand=True)
-
-    def actualizar_globo(self, ahora):
-        if self.hablando:
-            self.ultima_voz = ahora
-        if not (self.config["globo"] and self.texto and ahora - self.ultima_voz < OCULTAR_GLOBO_S):
-            if self.globo.state() == "normal":
-                self.globo.withdraw()
-            self.globo_dibujado = None
-            return
-        # El texto aparece letra a letra, a ritmo de subtítulo.
-        letras = min(len(self.texto), int((ahora - self.texto_desde) * 38) + 1)
-        clave = (self.texto, letras, self.esfera.color_borde())
-        if clave != self.globo_dibujado:
-            self.dibujar_globo(letras, clave[2])
-            self.globo_dibujado = clave
-
-    def dibujar_globo(self, letras, borde):
-        lienzo = self.lienzo
-        lienzo.delete("all")
-        ancho_texto = round(max(240, self.lado * 1.4))
-        margen, pico = 16, 12
-        fuente = ("Segoe UI Semibold", -max(14, round(self.lado * 0.075)))
-
-        # Se mide el texto completo para que el globo no cambie de tamaño mientras se escribe.
-        medida = lienzo.create_text(0, 0, text=self.texto, font=fuente, width=ancho_texto, anchor="nw")
-        x1, y1, x2, y2 = lienzo.bbox(medida)
-        lienzo.delete(medida)
-        ancho, alto = x2 - x1 + margen * 2, y2 - y1 + margen * 2
-
-        x0, y0, _, total_alto = area_pantallas()
-        a_la_izquierda = self.config["x"] - ancho - pico >= x0
-        izquierda = 2 if a_la_izquierda else pico
-        self.rectangulo_redondo(izquierda, 2, izquierda + ancho, 2 + alto, 16, fill=self.FONDO_GLOBO, outline=borde, width=2)
-        medio = 2 + alto / 2
-        base, punta = (izquierda + ancho, izquierda + ancho + pico - 2) if a_la_izquierda else (izquierda, 1)
-        lienzo.create_polygon(base, medio - 8, punta, medio, base, medio + 8, fill=borde, outline="")
-        lienzo.create_text(
-            izquierda + margen, 2 + margen, text=self.texto[:letras], font=fuente, width=ancho_texto, anchor="nw", fill="#f5f2ff"
-        )
-
-        w, h = ancho + pico + 4, alto + 4
-        x = self.config["x"] - w if a_la_izquierda else self.config["x"] + self.lado
-        y = max(y0, min(self.config["y"] + (self.lado - h) // 2, y0 + total_alto - h))
-        self.globo.geometry(f"{w}x{h}+{x}+{y}")
-        if self.globo.state() != "normal":
-            self.globo.deiconify()
-            self.globo.lift()
-
-    def rectangulo_redondo(self, x1, y1, x2, y2, r, **opciones):
-        puntos = [
-            x1 + r, y1, x1 + r, y1, x2 - r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y1 + r, x2, y2 - r, x2, y2 - r, x2, y2,
-            x2 - r, y2, x2 - r, y2, x1 + r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y2 - r, x1, y1 + r, x1, y1 + r, x1, y1,
-        ]
-        self.lienzo.create_polygon(puntos, smooth=True, **opciones)
 
 
 def main():

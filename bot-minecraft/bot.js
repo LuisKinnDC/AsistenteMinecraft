@@ -422,6 +422,8 @@ function cambiarModo(nuevo) {
 function limpiarTexto(texto) {
   return String(texto)
     .replace(/\[ACCION:[^\]]*\]?/gi, '')
+    // Etiquetas internas que la IA a veces copia ("[EVENTO: INFORMAR: ubicación]", "[SITUACIÓN]"...): nunca se leen.
+    .replace(/\[\s*[A-ZÁÉÍÓÚÑ_]{3,}[A-ZÁÉÍÓÚÑ_ ]*(?::[^\]]*)?\]?/g, '')
     .replace(/[*`#]/g, '')
     .replace(/_/g, ' ') // "astro_ana" -> "astro ana": se lee y se oye mejor
     .replace(/[\u0000-\u001f\u007f§]/g, ' ')
@@ -879,6 +881,9 @@ function bloquePersonalidad() {
     'y conectándolo con lo que pasa en Minecraft.\n' +
     '4. CERO FORMALIDADES: prohibido decir "claro", "con gusto", "por supuesto", "como IA" o dar explicaciones largas.\n' +
     '5. REACCIÓN A EVENTOS: si recibes una etiqueta [EVENTO: ...], reacciona de forma espontánea, como si lo acabaras de ver en tu pantalla.\n' +
+    '6. LO INTERNO NO SE DICE: las etiquetas entre corchetes ([EVENTO: ...] y similares) y los datos de TU SITUACIÓN son solo para ti. ' +
+    'Nunca los escribas ni los leas en voz alta, y no recites tu situación como un informe (lugar, bioma, hora, distancia, enemigos): ' +
+    'menciona algo de ella solo si te lo preguntan o viene al caso, y dilo con tus palabras en una frase natural.\n' +
     'Tu actitud es humor de personaje: aunque la intensidad sea 10, nunca insultes de verdad por el físico, el origen, el género ' +
     'u otros temas sensibles, ni uses odio, contenido sexual o datos personales. Nada de groserías fuertes (TikTok penaliza el directo): ' +
     'usa jerga gamer en su lugar ("noob", "skill issue", "manco", "GG"). Sin emojis ni markdown.\n' +

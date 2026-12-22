@@ -82,7 +82,7 @@ def archivos():
 
     voz = DIST / "sentidos-voz"
     voz.mkdir(exist_ok=True)
-    for f in ("sentidos.py", "voice_orb.py", "orbe.html", "tiktok_luna.py", "probar_voz.py", "requirements.txt"):
+    for f in ("sentidos.py", "voice_orb.py", "tiktok_luna.py", "probar_voz.py", "requirements.txt"):
         shutil.copy2(RAIZ / "sentidos-voz" / f, voz / f)
 
     rec = DIST / "recursos"

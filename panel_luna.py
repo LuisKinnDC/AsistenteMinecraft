@@ -558,8 +558,10 @@ CUENTAS = {"offline": "Sin cuenta (servidor no premium)", "microsoft": "Cuenta M
 MODOS_CHAT = {"publico": "Escribe en el chat de todos", "susurro": "Solo me escribe a mí (/msg)", "silencio": "No escribe (solo voz y orbe)"}
 POSICIONES_ORBE = ["Donde la dejé (arrastrándola)", "Esquina inferior derecha", "Esquina inferior izquierda",
                    "Esquina superior derecha", "Esquina superior izquierda"]
-TAMANOS_ORBE = {"Pequeño": 140, "Mediano": 200, "Grande": 280}  # lado en px, los mismos que voice_orb.py
-URL_ORBE = "http://127.0.0.1:8090/orbe"  # página del orbe para TikTok LIVE Studio u OBS (la sirve voice_orb.py)
+TAMANOS_ORBE = {"Pequeño": 140, "Mediano": 200, "Grande": 280}  # lado de la esfera, los mismos que voice_orb.py
+ORBE_ANCHO, ORBE_ALTO = 1.7, 1.5  # la ventana del orbe mide lado x 1.7 de ancho y lado x 1.5 de alto (esfera + subtítulos)
+FONDOS_ORBE = {"oscuro": "Oscuro (recomendado para capturar)", "verde": "Verde (para quitarlo con chroma key)",
+               "transparente": "Transparente (solo para tu pantalla)"}
 
 # Voces en español de edge-tts (gratis, sin clave).
 VOCES = {
@@ -1637,51 +1639,49 @@ class Panel:
 
     def construir_orbe(self, p):
         cab = self.cabecera_tarjeta(p, "Orbe", grande=True, descripcion=(
-            f"Un círculo de luz que muestra cuándo {NOMBRE} escucha o habla, con subtítulos opcionales. "
-            "Lo puedes ver en tu pantalla y ponerlo en tu directo."))
+            f"Una esfera de partículas que muestra cuándo {NOMBRE} escucha o habla, con lo que dice escrito debajo. "
+            "Es una ventana que capturas para tu directo."))
         Boton(cab, "Probar orbe", "visibility", color_icono=C.primario, pequeno=True, comando=self.probar_orbe).pack(side="right", anchor="n")
         config = self.leer_orbe()
         zona = tk.Frame(p, bg=C.tarjeta)
         zona.pack(fill="x", pady=(0, px(14)))
         zona.columnconfigure((0, 1), weight=1, uniform="o")
 
-        # Vista previa animada (la misma idea que voice_orb.py, dibujada con el lienzo del panel).
+        # Vista previa animada de la esfera de partículas (versión ligera de voice_orb.py).
         vista = Caja(zona, fondo=C.hundido, radio=8, relleno=14)
         vista.grid(row=0, column=0, sticky="nsew", padx=(0, px(8)))
         self.lienzo_orbe = tk.Canvas(vista.cuerpo, width=px(150), height=px(150), bg=C.hundido, highlightthickness=0)
         self.lienzo_orbe.pack(pady=(0, px(10)))
         estados = tk.Frame(vista.cuerpo, bg=C.hundido)
         estados.pack()
-        self.vista_estado = "NORMAL"
         self.chips_orbe = {}
-        for clave, texto in (("NORMAL", "Reposo"), ("ESCUCHANDO", "Escuchando"), ("HABLANDO", "Hablando")):
+        for clave, texto in (("NORMAL", "Reposo"), ("ESCUCHANDO", "Escucha"), ("HABLANDO", "Habla"), ("DESCONECTADO", "Conectando")):
             chip = Pildora(estados, texto, fondo=C.contenedor, color=C.tenue, borde=None, mono=True, redonda=False)
             chip.configure(cursor="hand2")
             chip.bind("<Button-1>", lambda _e, c=clave: self.ver_estado_orbe(c))
             chip.pack(side="left", padx=px(2))
             self.chips_orbe[clave] = chip
+        self.preparar_vista_orbe()
         self.ver_estado_orbe("NORMAL")
-        self.animacion = {"fase": 0.0, "nivel": 0.0, "fases": [0.0, 2.1, 4.2]}
         self.raiz.after(100, self.animar_orbe)
 
         controles = tk.Frame(zona, bg=C.tarjeta)
         controles.grid(row=0, column=1, sticky="nsew", padx=(px(8), 0))
         self.v_orbe = tk.BooleanVar(value=bool(config.get("activo", True)))
-        self.v_orbe_pantalla = tk.BooleanVar(value=bool(config.get("en_pantalla", True)))
         self.v_orbe_globo = tk.BooleanVar(value=bool(config.get("globo", True)))
         Marca(controles, "Abrir el orbe al pulsar «Iniciar»", self.v_orbe, comando=self.guardar_orbe, fuente="cuerpo_sm").pack(anchor="w")
-        Marca(controles, "Mostrarlo también en mi pantalla", self.v_orbe_pantalla, comando=self.guardar_orbe,
-              fuente="cuerpo_sm").pack(anchor="w", pady=(px(4), 0))
-        Marca(controles, "Subtítulos con lo que dice", self.v_orbe_globo, comando=self.guardar_orbe,
+        Marca(controles, "Subtítulos debajo del orbe", self.v_orbe_globo, comando=self.guardar_orbe,
               fuente="cuerpo_sm").pack(anchor="w", pady=(px(4), px(10)))
+        self.v_orbe_fondo = tk.StringVar(value=FONDOS_ORBE.get(config.get("fondo", "oscuro"), FONDOS_ORBE["oscuro"]))
         self.v_orbe_pos = tk.StringVar(value=self.posicion_orbe(config))
         tamanos = [f"{n} ({a} px)" for n, a in TAMANOS_ORBE.items()]
         self.v_orbe_tam = tk.StringVar(value=next((v for v in tamanos if v.startswith(config.get("tamano", "Mediano"))), tamanos[1]))
-        for titulo, var, valores in (("Posición en tu pantalla", self.v_orbe_pos, POSICIONES_ORBE), ("Tamaño en tu pantalla", self.v_orbe_tam, tamanos)):
+        for titulo, var, valores in (("Fondo", self.v_orbe_fondo, list(FONDOS_ORBE.values())),
+                                     ("Posición en tu pantalla", self.v_orbe_pos, POSICIONES_ORBE), ("Tamaño", self.v_orbe_tam, tamanos)):
             self.etiqueta(controles, titulo).pack(anchor="w", pady=(0, px(4)))
             self.selector(controles, var, valores, al_elegir=self.guardar_orbe).pack(fill="x", pady=(0, px(8)))
 
-        # Para el directo: página con fondo transparente (no hace falta capturar la ventana).
+        # Cómo ponerlo en el directo: capturando su ventana.
         directo = Caja(p, fondo=C.contenedor, radio=8, relleno=14)
         directo.pack(fill="x", pady=(0, px(14)))
         d = directo.cuerpo
@@ -1689,22 +1689,12 @@ class Panel:
         fila.pack(fill="x")
         self.icono(fila, "public", C.secundario, "ico_lg").pack(side="left", padx=(0, px(8)))
         self.etiqueta(fila, "Para el directo (TikTok LIVE Studio u OBS)", "titulo", C.texto).pack(side="left")
-        enlace = tk.Frame(d, bg=C.contenedor)
-        enlace.pack(fill="x", pady=(px(10), px(8)))
-        self.v_url_orbe = tk.StringVar(value=URL_ORBE)
-        campo = Entrada(enlace, self.v_url_orbe, mono=True)
-        campo.e.configure(state="readonly", readonlybackground=C.hundido)
-        campo.pack(side="left", fill="x", expand=True)
-        Boton(enlace, "Copiar enlace", "link", pequeno=True, comando=self.copiar_enlace_orbe).pack(
-            side="left", padx=(px(8), 0))
-        Boton(enlace, "Ver", "open_in_new", pequeno=True,
-              comando=lambda: webbrowser.open(URL_ORBE)).pack(side="left", padx=(px(6), 0))
         pasos = self.etiqueta(d, (
-            "TikTok LIVE Studio: «+» en Fuentes → «Enlace» (Link) → pega el enlace, tamaño 400 × 500.   "
-            "OBS: Fuente → «Navegador», mismo enlace y tamaño.   El fondo es transparente; añade ?globo=0 al final para quitar los subtítulos. "
-            "Funciona mientras el orbe esté abierto (Iniciar o «Probar orbe»). Si en LIVE Studio sale en blanco, ponlo en OBS y pasa OBS a "
-            "LIVE Studio con la «Cámara virtual»."))
-        pasos.pack(anchor="w", fill="x")
+            f"1. Pulsa «Iniciar» (o «Probar orbe») para abrir la ventana del orbe.   "
+            f"2. En LIVE Studio u OBS añade «Captura de ventana» y elige «{NOMBRE} Orbe».   "
+            "3. Colócala donde quieras en tu escena. Con fondo «Verde», añade el filtro «Chroma key» para que solo se vean la esfera "
+            "y los subtítulos. El orbe tiene que seguir abierto (puedes moverlo a un rincón o a otro monitor)."))
+        pasos.pack(anchor="w", fill="x", pady=(px(8), 0))
         d.bind("<Configure>", lambda e: pasos.configure(wraplength=max(200, e.width)), add="+")
 
         registro = Registro(p, vacio="El orbe se abre al pulsar «Iniciar» (o «Probar orbe»).")
@@ -1717,62 +1707,73 @@ class Panel:
             activo = clave == estado
             chip.poner(fondo=C.alto if activo else C.contenedor, color=C.primario if activo else C.tenue)
 
-    def animar_orbe(self):
-        """Vista previa: anillo con degradado cian-fucsia que se ondula y late como el orbe real."""
-        if self.pagina_actual == "orbe" and self.lienzo_orbe.winfo_ismapped():
-            a = self.animacion
-            dt = 1 / 30
-            a["fase"] += dt
-            f = a["fase"]
-            meta = {"ESCUCHANDO": 0.4 + 0.32 * (0.5 - 0.5 * math.cos(f * 17)), "HABLANDO": 0.3 + 0.24 * (0.5 - 0.5 * math.cos(f * 12.4))}.get(
-                self.vista_estado, 0.0)
-            a["nivel"] += (meta - a["nivel"]) * (1 - math.exp(-(14 if meta > a["nivel"] else 4) * dt))
-            nivel = a["nivel"]
-            amp = {"NORMAL": 0.006, "ESCUCHANDO": 0.01 + 0.02 * nivel, "HABLANDO": 0.012 + 0.03 * nivel}[self.vista_estado]
-            for i, v in enumerate((1.1, -1.6, 2.3)):
-                a["fases"][i] += dt * v * (0.6 + 2.2 * nivel)
-            lado = int(self.lienzo_orbe.cget("width"))
-            c, R = lado / 2, lado * 0.30 * (1 + 0.018 * math.sin(f * 1.7) + 0.09 * nivel)
-            lienzo = self.lienzo_orbe
-            lienzo.delete("all")
-            for k in range(6, 0, -1):  # halo
-                r = R + k * lado * 0.02
-                lienzo.create_oval(c - r, c - r, c + r, c + r, outline="", fill=mezclar(C.hundido, "#8f8ff0", 0.05 * (7 - k) * 0.5))
-            lienzo.create_oval(c - R, c - R, c + R, c + R, outline="", fill=mezclar(C.hundido, "#3a3060", 0.55))
-            for k in range(5, 0, -1):  # núcleo
-                r = lado * (0.03 + 0.012 * k) * (1 + nivel)
-                lienzo.create_oval(c - r, c - r, c + r, c + r, outline="", fill=mezclar("#3a3060", "#d6d0ff", (6 - k) / 6 * (0.5 + 0.5 * nivel)))
-            puntos = []
-            for i in range(73):
-                ang = i / 72 * 2 * math.pi
-                deform = sum(peso * math.sin(n * ang + fase) for (n, peso), fase in zip(((3, 1.0), (5, 0.6), (7, 0.35)), a["fases"]))
-                r = R + amp * lado * 0.30 * deform
-                puntos.append((c + r * math.cos(ang), c + r * math.sin(ang)))
-            giro = f * (0.35 if self.vista_estado == "NORMAL" else 1.1)
-            for escala, ancho, fuerza in ((1.0, px(5), 0.35), (1.0, px(2.5), 1.0), (0.8, 1, 0.4)):
-                for i in range(72):
-                    (x1, y1), (x2, y2) = puntos[i], puntos[i + 1]
-                    t_color = 0.5 + 0.5 * math.sin(i / 72 * 2 * math.pi + giro)
-                    color = mezclar(mezclar("#22d3ee", "#e879f9", t_color), C.hundido, 1 - fuerza)
-                    lienzo.create_line(c + (x1 - c) * escala, c + (y1 - c) * escala, c + (x2 - c) * escala, c + (y2 - c) * escala,
-                                       fill=color, width=ancho, capstyle="round")
-        self.raiz.after(33, self.animar_orbe)
+    def preparar_vista_orbe(self):
+        """Esfera de Fibonacci con menos puntos que la real (el lienzo de Tk es más lento que numpy)."""
+        n = 260
+        self.vista_puntos = []
+        for i in range(n):
+            y = 1 - (i / (n - 1)) * 2
+            r = math.sqrt(max(0.0, 1 - y * y))
+            theta = math.pi * (3 - math.sqrt(5)) * i
+            self.vista_puntos.append((math.cos(theta) * r, y, math.sin(theta) * r, ((i * 0.7548776662) % 1) * 2 * math.pi,
+                                      (i * 0.5436890126) % 1, (i * 0.61803398875) % 1))
+        self.vista_items = [self.lienzo_orbe.create_oval(0, 0, 0, 0, outline="", fill=C.hundido) for _ in range(n)]
+        self.animacion = {"t": 0.0, "giro": 0.0, "nivel": 0.0, "anillo": 0.0}
 
-    def copiar_enlace_orbe(self):
-        self.raiz.clipboard_clear()
-        self.raiz.clipboard_append(URL_ORBE)
-        self.registros["orbe"].agregar("Orbe", f"Enlace copiado: {URL_ORBE}", C.secundario)
+    def animar_orbe(self):
+        """Vista previa: la esfera gira, se ondula al escuchar, se arremolina al hablar y se abre en anillo al conectar."""
+        if self.pagina_actual == "orbe" and self.lienzo_orbe.winfo_ismapped():
+            a, dt, estado = self.animacion, 1 / 30, self.vista_estado
+            a["t"] += dt
+            t = a["t"] + 1.7
+            meta = {"ESCUCHANDO": 0.4 + 0.32 * (0.5 - 0.5 * math.cos(t * 17)),
+                    "HABLANDO": 0.3 + 0.24 * (0.5 - 0.5 * math.cos(t * 12.4))}.get(estado, 0.0)
+            a["nivel"] += (meta - a["nivel"]) * (1 - math.exp(-(14 if meta > a["nivel"] else 4) * dt))
+            a["anillo"] += ((1.0 if estado == "DESCONECTADO" else 0.0) - a["anillo"]) * (1 - math.exp(-6 * dt))
+            nivel, anillo = a["nivel"], a["anillo"]
+            giro_vel = {"NORMAL": 0.14, "ESCUCHANDO": 0.55, "HABLANDO": 0.24, "DESCONECTADO": 0.3}[estado]
+            a["giro"] += dt * giro_vel * (1 + (1.8 * nivel if estado == "ESCUCHANDO" else 0))
+            lado = int(self.lienzo_orbe.cget("width"))
+            c = lado / 2
+            radio = c * 0.62 * (1 + (0.05 * math.sin(t * 1.1) if estado == "NORMAL" else 0) + nivel * 0.08)
+            remolino = (0.35 + nivel * 0.9) if estado == "HABLANDO" else 0.0
+            cos_x, sen_x = math.cos(0.32), math.sin(0.32)
+            for item, (sx, sy, sz, semilla, tono, frac) in zip(self.vista_items, self.vista_puntos):
+                giro = a["giro"] + remolino * math.sin(sy * 2.4 + t * 1.6)
+                x1 = sx * math.cos(giro) - sz * math.sin(giro)
+                z1 = sx * math.sin(giro) + sz * math.cos(giro)
+                y1 = sy * cos_x - z1 * sen_x
+                z2 = sy * sen_x + z1 * cos_x
+                prof = (z2 + 1) / 2
+                r = radio
+                if estado == "ESCUCHANDO":
+                    r *= 1 + (0.04 + nivel * 0.22) * (0.5 + 0.5 * math.sin(sy * 4.5 - t * 6.5))
+                if estado == "HABLANDO":
+                    r *= 1 - (0.18 + nivel * 0.4) * (0.5 + 0.5 * math.sin(semilla * 3 - t * 3.4)) ** 2
+                persp = 0.65 + prof * 0.45
+                x, y = c + x1 * r * persp, c + y1 * r * persp
+                if anillo > 0.01:
+                    ang = frac * 2 * math.pi + t * 0.7
+                    ra = c * (0.58 + 0.13 * tono)
+                    x += (c + math.cos(ang) * ra - x) * anillo
+                    y += (c + math.sin(ang) * ra - y) * anillo
+                d = (0.6 + prof * 1.5) * 0.75 * ESCALA
+                color = mezclar(mezclar("#f0abfc", "#818cf8", tono), C.hundido, 1 - (0.12 + prof * prof * 0.78))
+                self.lienzo_orbe.coords(item, x - d, y - d, x + d, y + d)
+                self.lienzo_orbe.itemconfigure(item, fill=color)
+        self.raiz.after(33, self.animar_orbe)
 
     def leer_orbe(self):
         try:
             return json.loads(ARCHIVO_ORBE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {"x": None, "y": None, "tamano": "Mediano", "globo": True, "en_pantalla": True, "activo": True}
+            return {"x": None, "y": None, "tamano": "Mediano", "globo": True, "fondo": "oscuro", "activo": True}
 
     def coordenadas_orbe(self, posicion, tamano):
-        ancho = alto = TAMANOS_ORBE.get(tamano, 200)
+        lado = TAMANOS_ORBE.get(tamano, 200) * ESCALA
+        ancho, alto = round(lado * ORBE_ANCHO), round(lado * ORBE_ALTO)
         pantalla_x, pantalla_y = self.raiz.winfo_screenwidth(), self.raiz.winfo_screenheight()
-        derecha, abajo = pantalla_x - ancho - 40, pantalla_y - alto - 120
+        derecha, abajo = pantalla_x - ancho - 40, pantalla_y - alto - 80
         return {"Esquina inferior derecha": (derecha, abajo), "Esquina inferior izquierda": (40, abajo),
                 "Esquina superior derecha": (derecha, 40), "Esquina superior izquierda": (40, 40)}.get(posicion)
 
@@ -1786,8 +1787,9 @@ class Panel:
     def guardar_orbe(self):
         config = self.leer_orbe()
         tamano = self.v_orbe_tam.get().split(" (")[0]
-        config.update({"tamano": tamano, "globo": self.v_orbe_globo.get(), "en_pantalla": self.v_orbe_pantalla.get(),
-                       "activo": self.v_orbe.get()})
+        fondo = next((k for k, v in FONDOS_ORBE.items() if v == self.v_orbe_fondo.get()), "oscuro")
+        config.update({"tamano": tamano, "globo": self.v_orbe_globo.get(), "fondo": fondo, "activo": self.v_orbe.get()})
+        config.pop("en_pantalla", None)
         coordenadas = self.coordenadas_orbe(self.v_orbe_pos.get(), tamano)
         if coordenadas:
             config["x"], config["y"] = coordenadas
@@ -1797,8 +1799,7 @@ class Panel:
             self.registros["orbe"].agregar("Orbe", f"No pude guardar: {error}", error=True)
             return
         self.registros["orbe"].agregar("Orbe", f"Guardado: {'se abre' if config['activo'] else 'no se abre'} al iniciar, "
-                                               f"{'en tu pantalla' if config['en_pantalla'] else 'solo en el directo'}, "
-                                               f"{self.v_orbe_pos.get().lower()}, {tamano.lower()}, "
+                                               f"fondo {fondo}, {self.v_orbe_pos.get().lower()}, {tamano.lower()}, "
                                                f"subtítulos {'sí' if config['globo'] else 'no'}.", C.primario)
         if self.componentes["orbe"].vivo:
             self.probar_orbe()  # se reabre con la configuración nueva
@@ -1812,7 +1813,7 @@ class Panel:
             except subprocess.TimeoutExpired:
                 pass
         self.lanzar("orbe", [python_consola(), "voice_orb.py"], CARPETA_VOZ)
-        self.registros["orbe"].agregar("Estado", "Orbe abierto. Página para el directo: " + URL_ORBE, C.tenue)
+        self.registros["orbe"].agregar("Estado", f"Orbe abierto: captura la ventana «{NOMBRE} Orbe» en tu programa de directo.", C.tenue)
         self.raiz.after(3000, lambda: self.componentes["orbe"].vivo and self.cambiar_estado("orbe", "listo", "en pantalla"))
 
     def construir_tiktok(self, p):
