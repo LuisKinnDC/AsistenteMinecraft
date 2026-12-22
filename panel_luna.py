@@ -601,6 +601,8 @@ def personalidades():
     ]
 
 
+COMENTARIOS = {"ia": "Con IA a veces", "frases": "Solo frases (sin IA)", "no": "Apagados"}
+ESPERAS_TIKTOK = ["5 s", "10 s", "15 s", "20 s", "30 s", "45 s", "60 s"]
 ACENTOS = {"peru": "Perú", "mexico": "México", "argentina": "Argentina", "colombia": "Colombia", "chile": "Chile",
            "espana": "España", "neutro": "Latino neutro"}
 
@@ -1452,6 +1454,18 @@ class Panel:
         acento = leer_env().get("ASISTENTE_ACENTO", "neutro")
         self.v_acento = tk.StringVar(value=ACENTOS.get(acento, ACENTOS["neutro"]))
         self.selector(fila_a, self.v_acento, list(ACENTOS.values()), ancho=18, al_elegir=self.aplicar_acento).pack(side="right")
+
+        fila_c = tk.Frame(p, bg=C.tarjeta)
+        fila_c.pack(fill="x", pady=(px(14), 0))
+        textos_c = tk.Frame(fila_c, bg=C.tarjeta)
+        textos_c.pack(side="left", fill="x", expand=True)
+        self.etiqueta(textos_c, "Comentarios espontáneos", "cuerpo_sm", C.texto).pack(anchor="w")
+        self.etiqueta(textos_c, "Lo que dice sola cuando llevan rato callados. «Solo frases» no gasta IA.",
+                      color=C.contorno).pack(anchor="w")
+        modo = leer_env().get("LUNA_COMENTARIOS", "ia")
+        self.v_comentarios = tk.StringVar(value=COMENTARIOS.get(modo, COMENTARIOS["ia"]))
+        self.selector(fila_c, self.v_comentarios, list(COMENTARIOS.values()), ancho=18,
+                      al_elegir=self.aplicar_comentarios).pack(side="right")
         self.pintar_personalidad()
 
         # Lo que ha aprendido
@@ -1531,6 +1545,21 @@ class Panel:
             self.sistema(f"Forma de hablar: {self.v_acento.get()}. Ya habla así.")
         else:
             self.sistema(f"Forma de hablar: {self.v_acento.get()}. Se usará al iniciar.")
+
+    def aplicar_comentarios(self):
+        clave = next((k for k, v in COMENTARIOS.items() if v == self.v_comentarios.get()), "ia")
+        guardar_env({"LUNA_COMENTARIOS": clave})
+        if self.componentes["cerebro"].vivo:
+            self.enviar_ws(f"COMENTARIOS:{clave}")
+            self.sistema(f"Comentarios espontáneos: {self.v_comentarios.get()}. Ya aplicado.")
+        else:
+            self.sistema(f"Comentarios espontáneos: {self.v_comentarios.get()}. Se usará al iniciar.")
+
+    def aplicar_espera_tiktok(self):
+        segundos = self.v_espera_tt.get().split()[0]
+        guardar_env({"TIKTOK_COOLDOWN_S": segundos})
+        cuando = "al reiniciar (Detener e Iniciar)" if self.componentes["tiktok"].vivo else "al iniciar"
+        self.sistema(f"TikTok: una respuesta cada {segundos} s. Se aplica {cuando}.")
 
     def poner_voces(self, guardada=""):
         opciones = [texto for _, texto in VOCES[self.v_genero.get()]]
@@ -1874,6 +1903,17 @@ class Panel:
             "Lectura en vivo de comentarios «!ia», regalos, espectadores y nuevos seguidores de tu directo."))
         self.chip_tiktok = Pildora(cab, "@—", fondo=C.secundario_cont, color=C.sobre_secundario_cont, borde=None, mono=True, redonda=False)
         self.chip_tiktok.pack(side="right", anchor="n")
+        fila = tk.Frame(p, bg=C.tarjeta)
+        fila.pack(fill="x", pady=(0, px(14)))
+        textos = tk.Frame(fila, bg=C.tarjeta)
+        textos.pack(side="left", fill="x", expand=True)
+        self.etiqueta(textos, "Tiempo entre respuestas a «!ia»", "cuerpo_sm", C.texto).pack(anchor="w")
+        self.etiqueta(textos, "Más tiempo = responde menos comentarios y la cuota de Gemini dura más. Con mucho chat: 20-30 s.",
+                      color=C.contorno).pack(anchor="w")
+        espera = leer_env().get("TIKTOK_COOLDOWN_S", "10")
+        self.v_espera_tt = tk.StringVar(value=f"{espera} s" if f"{espera} s" in ESPERAS_TIKTOK else "10 s")
+        self.selector(fila, self.v_espera_tt, ESPERAS_TIKTOK, ancho=8, mono=True,
+                      al_elegir=self.aplicar_espera_tiktok).pack(side="right")
         self.kpi_tiktok = self.kpis(p, [("espectadores", "Espectadores", C.texto), ("comentarios", "Comentarios leídos", C.secundario),
                                         ("regalos", "Regalos procesados", C.primario)])
         registro = Registro(p, vacio="Marca «Conectar TikTok Live (directo)» en Configuración y pulsa «Iniciar». "

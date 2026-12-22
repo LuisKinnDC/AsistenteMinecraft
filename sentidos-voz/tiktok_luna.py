@@ -24,7 +24,11 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 URI_BOT = os.environ.get("LUNA_WS", "ws://localhost:8080")
 PREFIJO = re.compile(r"^\s*!ia\b[\s,:]*", re.IGNORECASE)  # !ia, !IA, !Ia
 MAX_COLA = 5
-COOLDOWN_S = 10
+# Segundos entre respuestas a "!ia" (se elige en el panel, pestaña TikTok). Más tiempo = la cuota de Gemini dura más.
+try:
+    COOLDOWN_S = max(3, int(os.environ.get("TIKTOK_COOLDOWN_S", "10") or 10))
+except ValueError:
+    COOLDOWN_S = 10
 MAX_TEXTO = 200
 REINTENTO_OFFLINE_S = 30
 REINTENTO_ERROR_S = 60  # TikTokLive limita las conexiones por hora: no conviene insistir

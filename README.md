@@ -237,7 +237,7 @@ Con TikTok apagado, la cuota de Gemini queda libre entera como respaldo de las a
 
 En el plan gratuito de Groq cada modelo da **100 peticiones al día por clave** (y 8000 tokens/min): con dos claves y tres modelos son unas 600 al día. Luna lee en cada respuesta cuánto queda y salta sola al siguiente modelo o clave antes de que se acabe; en el panel (Consumo) verás «quedan N». Google no dice cuántas quedan: el registro muestra «N usadas hoy» y tus límites están en https://aistudio.google.com. Si queda poca cuota, los comentarios espontáneos y las reacciones usan frases sin IA para guardar la cuota para tus órdenes y la charla. Tus límites de Groq están en https://console.groq.com/settings/limits.
 
-Ante un `429`, el proveedor queda en pausa el tiempo que indique la API (o hasta que se renueve la cuota del día) y se usa el siguiente. Si el chat de TikTok escribe `!ia` sin parar se puede llegar al límite por minuto; si te pasa a menudo, sube `COOLDOWN_S` en `tiktok_luna.py` a 20 o 30. Los modelos se pueden cambiar en `.env` con `LUNA_MODELO_GROQ`, `LUNA_MODELO_GROQ_ACCIONES`, `LUNA_MODELO_GEMINI` y `LUNA_MODELO_GEMMA`.
+Ante un `429`, el proveedor queda en pausa el tiempo que indique la API (o hasta que se renueve la cuota del día) y se usa el siguiente. **Para que dure más:** en el panel, pestaña *TikTok*, sube «Tiempo entre respuestas a «!ia»» a 20-30 s si tu chat escribe mucho (`TIKTOK_COOLDOWN_S`), y en *Identidad* pon «Comentarios espontáneos» en «Solo frases (sin IA)» o «Apagados» (`LUNA_COMENTARIOS`) en sesiones largas. Los modelos se pueden cambiar en `.env` con `LUNA_MODELO_GROQ`, `LUNA_MODELO_GROQ_ACCIONES`, `LUNA_MODELO_GEMINI` y `LUNA_MODELO_GEMMA`.
 
 ## 6. Protocolo WebSocket (puerto 8080)
 

@@ -651,6 +651,9 @@ async function manejarMensaje(ws, msg) {
   } else if (msg === 'RECARGAR_IDENTIDAD') {
     cargarIdentidad();
     console.log(`[Memoria] Identidad actualizada: ${textoIdentidad()}`);
+  } else if (msg.startsWith('COMENTARIOS:')) {
+    modoComentarios = leerModoComentarios(msg.slice(12));
+    console.log(`[Personalidad] Comentarios espontáneos: ${{ ia: 'con IA a veces', frases: 'solo frases, sin IA', no: 'apagados' }[modoComentarios]}`);
   } else if (msg.startsWith('ACENTO:')) {
     acento = leerAcento(msg.slice(7));
     console.log(`[Personalidad] Forma de hablar: ${acento}`);
@@ -4670,8 +4673,13 @@ function fraseLocalIniciativa() {
   ]);
 }
 
+// Comentarios espontáneos: "ia" (1 de cada 3 con IA), "frases" (solo frases de su personalidad, 0 peticiones) o "no".
+const MODOS_COMENTARIOS = ['ia', 'frases', 'no'];
+const leerModoComentarios = (texto) => (MODOS_COMENTARIOS.includes(normalizar(texto || '')) ? normalizar(texto) : 'ia');
+let modoComentarios = leerModoComentarios(process.env.LUNA_COMENTARIOS);
+
 async function instintoIniciativa() {
-  if (tarea || enCombate || hablando || escuchando) return;
+  if (modoComentarios === 'no' || tarea || enCombate || hablando || escuchando) return;
   if (Date.now() - ultimaActividad < esperaIniciativa) return;
   const jugador = entidadJugador();
   if (!jugador || jugador.position.distanceTo(bot.entity.position) > 24) return;
@@ -4684,7 +4692,7 @@ async function instintoIniciativa() {
 
   // Una de cada dos usa la IA: en 4 h eso ahorra unas 120 peticiones a Groq.
   // Solo 1 de cada 3 comentarios usa IA (y solo si sobra cuota): el plan gratis da 100 peticiones al día por modelo.
-  if (iniciativas % 3 !== 0 || !cuotaSana('iniciativa')) {
+  if (modoComentarios === 'frases' || iniciativas % 3 !== 0 || !cuotaSana('iniciativa')) {
     decir(esNatural() ? fraseLocalIniciativa() : frase('iniciativa'), { recordar: true });
     return;
   }
@@ -5353,7 +5361,7 @@ async function cerrar() {
   await conLimite(resumirSesion(true), 8_000).catch(() => {});
   guardarMemoria();
   try { db?.close(); } catch {}
-  guardarMemoria();
+  db = null; // cerrada: lo que intente guardar después (al salir del mundo) ya no debe tocarla
   if (botListo) {
     const fin = once(bot, 'end');
     bot.quit();
