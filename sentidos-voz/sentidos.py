@@ -27,6 +27,9 @@ from faster_whisper import WhisperModel
 # ---------------------------------------------------------------- Configuración
 URI_BOT = os.environ.get("LUNA_WS", "ws://localhost:8080")
 TECLA_HABLAR = "v"
+# Con ruido o silencio, Whisper a veces "oye" frases de subtítulos de YouTube: no se envían (gastarían IA para nada).
+FANTASMAS_WHISPER = re.compile(r"subt[ií]tul|amara\.org|gracias por (ver|mirar|su atenci)|suscr[ií]b|dale like|deja tu like|www\.|"
+                               r"\.com\b|pr[oó]ximo (video|v[ií]deo)", re.I)
 # Se pregunta a Windows si la tecla está pulsada ahora mismo (GetAsyncKeyState): funciona tenga el foco
 # la ventana que tenga, y no depende de un "gancho" de teclado, que Windows quita en silencio si el
 # programa tarda en responder (por ejemplo, mientras carga Whisper).
@@ -215,7 +218,9 @@ class Sentidos:
 
             if duracion >= DURACION_MIN_S:
                 texto = await asyncio.to_thread(self.transcribir, audio)
-                if len(texto) > 1:
+                if len(texto) > 1 and FANTASMAS_WHISPER.search(texto):
+                    print(f"[Oído] Ignorado (ruido que Whisper confundió con texto): {texto}")
+                elif len(texto) > 1:
                     print(f"[Tú] {texto}")
                     await self.enviar(f"VOZ:{texto}")
             while duracion >= DURACION_MAX_S and self.presionado():

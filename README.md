@@ -193,7 +193,7 @@ No usa la tarjeta gráfica. Si alguna vez va justa, Whisper puede ir en la RTX c
 | "Planta un árbol y échale polvo de hueso" | Planta un brote con sitio para crecer y le echa polvo de hueso (lo fabrica con huesos si tiene). Si no lleva brotes, los saca de las hojas |
 | "Sígueme" / "Quédate quieta" | Cambia de modo |
 
-Las órdenes cortas y claras ("sígueme", "quédate", "pica 10 de tierra", "tala un árbol", "caza un chancho", "siembra trigo", "cosecha", "súbete al barco", "equípate la espada", "dame la tierra", "duerme", "guarda todo") se entienden **sin IA**: no gastan cuota y responde al instante con una frase de su personalidad. Lo que es charla o un encargo con matices sí va a la IA.
+Las órdenes cortas y claras ("sígueme", "quédate", "pica 10 de tierra", "tala un árbol", "caza un chancho", "siembra trigo", "cosecha", "súbete al barco", "equípate la espada", "dame la tierra", "duerme", "guarda todo") se entienden **sin IA**: no gastan cuota y responde al instante con una frase de su personalidad. Lo que es charla o un encargo con matices sí va a la IA. Lo mismo con la charla corta ("hola", "gracias", "jaja", "chau", "bien hecho"): contesta con su personalidad sin IA, y a un "ok" o "dale" suelto no contesta. Si le dices varias cosas seguidas mientras piensa, van juntas en una sola petición, y las frases fantasma que Whisper oye con ruido ("subtítulos por…", "gracias por ver") se descartan.
 
 Una orden nueva con acciones cancela la anterior. Puedes conversar mientras trabaja. Cuando le das un encargo de trabajo (picar, talar, sembrar, cazar…) lo termina y **se queda allí**, aunque te vayas: no te sigue sola. Dile «sígueme» o «ven» para que vuelva contigo.
 

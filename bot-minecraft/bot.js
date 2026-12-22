@@ -3120,6 +3120,98 @@ async function cosechar(t) {
   return { cosechados, replantados };
 }
 
+// ----------------------------------------------------- Charla corta sin IA
+// Saludos, gracias, risas, despedidas y elogios se contestan con frases de su personalidad (0 peticiones).
+// A un "ok", "dale" o "bueno" suelto no contesta: una persona tampoco lo haría.
+const CHARLA_CORTA = [
+  ['callar', /^(ok|okey|okay|ya|dale|si|bueno|listo|va|vale|ya ya|aja|perfecto|bien|ya pe|ya pues|ah ya|ah ok|entiendo|claro)$/],
+  ['saludo', /^(hola+|holi+|buenas|buenos dias|buenas tardes|buenas noches|hey|que tal|que hubo|habla|que hay|wenas)( luna)?$/],
+  ['gracias', /^(gracias|muchas gracias|mil gracias|grax|thanks|te pasaste|gracias pe)$/],
+  ['risa', /^((ja|je|ji|js)+j?|xd+|lol|jsjs\w*|jaj\w*|kk+)$/],
+  ['despedida', /^(chau+|chao+|adios|nos vemos|bye|hasta luego|hasta manana|me voy|ya me voy)$/],
+  ['elogio', /^(bien hecho|buena|buenaza|bacan|genial|eres la mejor|eres el mejor|gg|crack|que pro|eres una crack|eres un crack|que capa|capa|lo hiciste bien|bien ahi)$/]
+];
+const FRASES_CHARLA = {
+  natural: {
+    saludo: () => ['¡Holi! ¿Qué hacemos?'.replace('¿Qué hacemos?', 'Aquí estoy.'), '¡Hola! Aquí, lista para lo que sea.'.replace('lista', g('lista', 'listo')), '¡Buenas! Qué gusto verte.'],
+    gracias: () => ['¡De nada!', 'Para eso estoy.', '¡Cuando quieras!'],
+    risa: () => ['Jajaja.', 'Jaja, me haces reír.', 'Jeje.'],
+    despedida: () => ['¡Chau! Aquí te espero.', '¡Nos vemos! Cuídate.', '¡Hasta luego!'],
+    elogio: () => ['¡Gracias! Hacemos buen equipo.', 'Jeje, me sonrojas.', '¡Lo sé! Pero tú también.']
+  },
+  toxica: {
+    saludo: () => ['Llegó el manco. Hola.', 'Hola. ¿Vienes a que te carree otra vez?', 'Ah, eres tú. Hola, noob.'],
+    gracias: () => ['De nada. Como siempre.', 'Sí, sí, ya sé que sin mí no puedes.', 'Anótalo en mi lista de favores.'],
+    risa: () => ['Ríete, pero sigues siendo manco.', 'Jaja, qué gracioso. No.', 'Ríete menos y juega mejor.'],
+    despedida: () => ['Chau. Practica mientras no estoy.', 'Bye, noob.', 'Vete, que así no estorbas.'],
+    elogio: () => ['Obvio. Soy la mejor.'.replace('la mejor', g('la mejor', 'el mejor')), 'Lo sé. Tú todavía no.', 'Dime algo que no sepa.']
+  },
+  renegona: {
+    saludo: () => ['Hola... ¿qué quieres ahora?', 'Uff, hola. ¿Otra chamba?', 'Ah, hola. Justo cuando descansaba.'],
+    gracias: () => ['Por fin alguien me da las gracias.', 'De nada... supongo.', 'Anótalo, que nunca me las das.'],
+    risa: () => ['Sí, sí, muy gracioso. Mientras yo trabajo.', 'Ríete nomás.', 'Qué risa... no.'],
+    despedida: () => ['Chau. Por fin descanso.', '¿Ya te vas? Mejor.', 'Adiós, y no me dejes chamba.'],
+    elogio: () => ['¿Recién te das cuenta?', 'Ya era hora de que lo notaras.', 'Gracias... pero igual me pagas mal.']
+  },
+  sarcastica: {
+    saludo: () => ['Oh, qué honor, me saluda.', 'Hola, mi persona favorita... después de cualquiera.', 'Bienvenido al show.'],
+    gracias: () => ['De nada, fue un placer inmenso.', 'Uy, me emociono.', 'Guardaré este momento para siempre.'],
+    risa: () => ['Qué risa, me muero.', 'Ay, qué gracioso, de verdad.', 'Jaja. Qué humor tan fino.'],
+    despedida: () => ['Chau, te voy a extrañar muchísimo. No.', 'Adiós, el show termina.', 'Hasta luego, estrella.'],
+    elogio: () => ['Wow, un elogio. Lo enmarco.', 'Qué original, nunca me lo habían dicho.', 'Lo sé, soy un regalo.']
+  },
+  tierna: {
+    saludo: () => ['¡Holi! Te estaba esperando... digo, hola.', '¡Hola! Qué bueno que viniste.', '¡Hola! No es que te extrañara, eh.'],
+    gracias: () => ['¡De nada! Lo hice por ti... digo, porque quise.', 'Jeje, de nada.', '¡No hay de qué!'],
+    risa: () => ['Jeje, me alegra que te rías.', 'Jajaja, qué bonito cuando te ríes.', 'Jiji.'],
+    despedida: () => ['¿Ya te vas? Vuelve pronto, eh.', 'Chau... no tardes.', '¡Cuídate mucho!'],
+    elogio: () => ['¡Ay, gracias! No es para tanto... bueno, sí.', 'Jeje, me pongo roja.'.replace('roja', g('roja', 'rojo')), '¡Tú también!']
+  },
+  caotica: {
+    saludo: () => ['¡HOLA! ¡Comienza la aventura!', '¡Llegaste! ¡Que suene la música épica!', '¡Saludos, compañero de batallas!'],
+    gracias: () => ['¡De nada! ¡Es lo que haría un héroe!', '¡No hay de qué, por la gloria!', '¡Gracias a ti, leyenda!'],
+    risa: () => ['¡JAJAJA! ¡Esto es una comedia épica!', '¡Me muero de risa, literal!', '¡Jajaja, qué escena!'],
+    despedida: () => ['¡Adiós, héroe! ¡Que la suerte te acompañe!', '¡Hasta la próxima batalla!', '¡Nooo, no te vayas!'],
+    elogio: () => ['¡Soy una leyenda viviente!'.replace('una leyenda viviente', g('una leyenda viviente', 'una leyenda viviente')), '¡Esto merece un monumento!', '¡Lo sabía!']
+  }
+};
+const FRASES_CHARLA_PERU = {
+  natural: {
+    saludo: () => ['¡Habla, causa! Aquí estoy.', '¡Holi! ¿Todo bien?', '¡Buenas! Qué gusto, pata.'],
+    gracias: () => ['¡De nada, causa!', 'Para eso estamos.', '¡Cuando quieras, pata!'],
+    despedida: () => ['¡Chau, causa! Aquí te espero.', '¡Nos vemos, cuídate!'],
+    elogio: () => ['¡Bacán! Hacemos buen equipo.', 'Asu, me sonrojas.']
+  },
+  renegona: {
+    saludo: () => ['Oe, hola... ¿qué quieres ahora?', 'Uff, habla. ¿Otra chamba?', 'Ah, hola pe. Justo cuando descansaba.'],
+    gracias: () => ['Por fin alguien me da las gracias, oe.', 'De nada... supongo.', 'Anótalo, que nunca me las das.'],
+    risa: () => ['Sí, sí, muy gracioso. Mientras yo chambeo.', 'Ríete nomás, pe.', 'Qué risa... no.'],
+    despedida: () => ['Chau. Por fin descanso, oe.', '¿Ya te vas? Mejor pe.', 'Chau, y no me dejes chamba.'],
+    elogio: () => ['¿Recién te das cuenta?', 'Ya era hora, pe.', 'Gracias... pero igual no me pagas.']
+  },
+  toxica: {
+    saludo: () => ['Llegó el manco. Habla.', 'Hola. ¿Vienes a que te carree otra vez, causa?', 'Ah, eres tú. Habla, noob.'],
+    elogio: () => ['Obvio, causa. Soy lo máximo.', 'Lo sé. Tú todavía no, pe.']
+  }
+};
+
+function charlaCorta(textoOriginal) {
+  const nombres = [NOMBRE, CONFIG.nombreBot].map((n) => normalizar(n || '')).filter(Boolean);
+  let t = normalizar(textoOriginal).replace(/[¿?¡!.,;:]/g, ' ').replace(/\s+/g, ' ').trim();
+  for (const n of nombres) t = t.replace(new RegExp(`^${n}\\s+|\\s+${n}$|^${n}$`, 'g'), '').trim();
+  if (t.split(' ').length > 4) return null;
+  const tipo = CHARLA_CORTA.find(([, patron]) => patron.test(t))?.[0];
+  if (!tipo) return null;
+  if (tipo === 'callar') return '';
+  const modo = elegir(personalidad.modos);
+  const fuente = (acento === 'peru' ? FRASES_CHARLA_PERU[modo]?.[tipo] : null) || FRASES_CHARLA[modo]?.[tipo] || FRASES_CHARLA.natural[tipo];
+  const lista = fuente();
+  const distintas = lista.filter((f) => f !== ultimaFrase[`charla_${tipo}`]);
+  const elegida = elegir(distintas.length ? distintas : lista);
+  ultimaFrase[`charla_${tipo}`] = elegida;
+  return elegida;
+}
+
 // ------------------------------------------------------- Órdenes rápidas sin IA
 // Las órdenes cortas y claras se entienden sin preguntar a la IA (0 peticiones): el plan gratis da 100 al día por modelo.
 const MATERIAL_ES = { tierra: 'dirt', piedra: 'stone', piedras: 'stone', madera: 'log', tronco: 'log', troncos: 'log', arena: 'sand',
@@ -3798,17 +3890,32 @@ function enCola(fn) {
   return colaIA;
 }
 
+// Frases que Whisper "oye" con ruido o silencio (vienen de subtítulos de YouTube): no las dijo nadie.
+const FANTASMAS_WHISPER = /subt[ií]tul|amara\.org|gracias por (ver|mirar|su atenci)|suscr[ií]b|dale like|deja tu like|www\.|\.com\b|pr[oó]ximo (video|v[ií]deo)/i;
+
+// Mensajes que llegan mientras Luna todavía piensa la respuesta anterior: se juntan en una sola petición.
+const pendientesJugador = [];
+let respuestaPendiente = false;
+
 function procesarOrden(textoOriginal) {
   const texto = textoOriginal.replace(/\s+/g, ' ').trim().slice(0, 400);
-  if (!texto) return Promise.resolve();
+  if (!texto || !/[a-záéíóúñ]/i.test(texto)) return Promise.resolve();
+  if (FANTASMAS_WHISPER.test(texto)) {
+    console.log(`[Jugador] (ignorado, ruido del micrófono: "${texto}")`);
+    return Promise.resolve();
+  }
   ultimaActividad = Date.now();
   ultimaOrden = Date.now();
   console.log(`[Jugador] ${texto}`);
-
+  pendientesJugador.push(texto);
+  if (respuestaPendiente) return Promise.resolve(); // ya hay una respuesta en cola: irá con ella
+  respuestaPendiente = true;
   pensando++;
   return enCola(async () => {
+    const junto = pendientesJugador.splice(0).join('. ');
+    respuestaPendiente = false; // lo que llegue desde ahora irá en la siguiente
     try {
-      await responderOrden(texto);
+      await responderOrden(junto);
     } finally {
       pensando--;
     }
@@ -3816,6 +3923,14 @@ function procesarOrden(textoOriginal) {
 }
 
 async function responderOrden(texto) {
+  const corta = charlaCorta(texto);
+  if (corta !== null) {
+    // Charla corta (hola, gracias, jaja, chau...): frase de su personalidad, sin IA. "Ok" suelto: no contesta.
+    recordarCharla('Jugador', texto);
+    console.log('[Plan] Charla corta, sin IA.');
+    if (corta) decir(corta, { recordar: true });
+    return;
+  }
   const rapida = ordenRapida(texto);
   if (rapida) {
     // Orden sencilla: se hace sin IA (0 peticiones) y contesta con una frase de su personalidad.
