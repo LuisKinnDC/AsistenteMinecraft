@@ -1,0 +1,6 @@
+Fuentes del panel (se cargan solo dentro del programa; no se instalan en Windows):
+
+- Red Hat Text, Instrument Sans y Source Code Pro: SIL Open Font License 1.1
+  https://openfontlicense.org  (Google Fonts)
+- Material Symbols Outlined: Apache License 2.0
+  https://github.com/google/material-design-icons

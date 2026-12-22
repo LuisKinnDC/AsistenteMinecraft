@@ -89,6 +89,7 @@ def archivos():
     rec.mkdir(exist_ok=True)
     for f in ("luna.ico", "luna.png"):  # la skin personal (skin_luna.png) no se reparte
         shutil.copy2(RAIZ / "recursos" / f, rec / f)
+    copiar_arbol(RAIZ / "recursos" / "fuentes", rec / "fuentes")  # fuentes e iconos del panel
     shutil.copy2(RAIZ / ".env.example", DIST / ".env.example")
     # Código del ESP-32 (opcional), sin secretos.h: lleva el nombre y la clave de tu WiFi.
     shutil.copytree(RAIZ / "BotMinecraft", DIST / "BotMinecraft", dirs_exist_ok=True,

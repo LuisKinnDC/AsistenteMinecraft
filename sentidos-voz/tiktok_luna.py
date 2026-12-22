@@ -17,7 +17,7 @@ import websockets
 from dotenv import load_dotenv
 from TikTokLive import TikTokLiveClient
 from TikTokLive.client.errors import UserNotFoundError, UserOfflineError
-from TikTokLive.events import CommentEvent, ConnectEvent, GiftEvent
+from TikTokLive.events import CommentEvent, ConnectEvent, FollowEvent, GiftEvent, RoomUserSeqEvent
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
@@ -133,7 +133,21 @@ def crear_cliente(usuario, cola):
         cola.agregar("REGALO", {"usuario": nombre, "regalo": regalo, "cantidad": cantidad})
         print(f"[TikTok] {nombre} envió {cantidad}x {regalo}")
 
+    # Solo para el panel (pestaña TikTok): espectadores y seguidores nuevos. No se envían a Luna.
+    ultimo = {"espectadores": None, "hora": 0.0}
+
+    async def al_contar(evento: RoomUserSeqEvent):
+        total = evento.total or 0
+        if total != ultimo["espectadores"] and time.monotonic() - ultimo["hora"] > 15:
+            ultimo.update(espectadores=total, hora=time.monotonic())
+            print(f"[TikTok] Espectadores: {total}")
+
+    async def al_seguir(evento: FollowEvent):
+        print(f"[TikTok] {nombre_de(evento.user)} te empezó a seguir")
+
     cliente.add_listener(ConnectEvent, al_conectar)
+    cliente.add_listener(RoomUserSeqEvent, al_contar)
+    cliente.add_listener(FollowEvent, al_seguir)
     cliente.add_listener(CommentEvent, al_comentar)
     cliente.add_listener(GiftEvent, al_regalar)
     return cliente

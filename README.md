@@ -42,6 +42,7 @@ Edita `.env` en la raíz (`.env.example` es la plantilla):
 | Variable | Valor |
 |---|---|
 | `ASISTENTE_NOMBRE`, `ASISTENTE_GENERO`, `ASISTENTE_VOZ` | Nombre, `chica`/`chico` y voz del asistente (pestaña **Identidad y memoria**) |
+| `ASISTENTE_PERSONALIDAD`, `ASISTENTE_INTENSIDAD` | `natural`, `toxica`, `renegona`, `sarcastica`, `tierna` o `caotica`, e intensidad 1-10 (se cambian en vivo desde el panel) |
 | `MC_JUGADOR` | Tu nick exacto (solo tú le das órdenes) |
 | `MC_SERVIDOR`, `MC_CUENTA`, `MC_CHAT` | Dónde juega (vacío = tu LAN), tipo de cuenta y chat (pestaña **Dónde jugar**) |
 | `MC_PUERTO` | Solo de reserva: el puerto LAN se detecta solo |
@@ -73,9 +74,13 @@ No compartas `.env` ni lo muestres en directo.
 |---|---|
 | Configuración | Nick, puerto (automático o manual), claves de Groq y Gemini (ocultas, con 👁 para verlas), voz y micrófono, orbe y TikTok. *Guardar configuración* lo escribe en `.env` |
 | Estado | Un punto por parte: gris apagado, amarillo arrancando o esperando, verde listo, rojo error. Incluye el puerto LAN en que entró |
-| Conversación | Lo que dices tú (por voz o escrito), lo que responde Luna, los comentarios de TikTok y sus acciones (⚙). Abajo puedes **escribirle a Luna** sin usar la voz |
-| Cerebro / Voz / Orbe / TikTok | Registro completo de cada parte, para ver qué pasa si algo falla |
-| Consumo | CPU y RAM de cada parte, de Luna en total, de Minecraft y del PC, cada 2 s. Abajo, qué IA respondió la última vez y cuánto tardó |
+| Conversación | Lo que dices tú (por voz o escrito), lo que responde Luna, los comentarios de TikTok y sus acciones. Abajo puedes **escribirle a Luna** sin usar la voz |
+| Identidad y memoria | Quién es, su voz, su **personalidad** (con intensidad) y lo que ha aprendido |
+| Cerebro | Latencia media de la IA, acciones hechas, qué IA responde ahora y el registro con filtros (percepción, razonamiento, acciones, errores) |
+| Voz / Orbe / TikTok | Estado y registro de cada parte. En *Orbe*: posición, tamaño y globo de texto. En *TikTok*: espectadores, comentarios y regalos, con filtros |
+| Consumo | CPU y RAM de cada parte, de Luna en total, de Minecraft y del PC, cada 2 s. Abajo, qué IA respondió la última vez y cuántas peticiones lleva por minuto |
+
+El panel usa las fuentes y los iconos de `recursos/fuentes` (licencias libres, ver `LICENCIAS.txt`); si faltan, usa las de Windows.
 
 ### Directo con TikTok LIVE Studio
 
@@ -97,9 +102,26 @@ Limitaciones: la conexión con TikTok usa una librería no oficial (TikTokLive),
 
 ### Memoria e identidad de Luna
 
-En la pestaña **Memoria de Luna** del panel está **quién es Luna**: nombre, creador, fecha de creación y propósito. Lo sabe siempre (va en cada respuesta de la IA), así que si alguien le pregunta en el directo quién es o quién la creó, contesta con esos datos. Por defecto, el creador es tu nick y la fecha es el 5 de diciembre de 2026; cámbialos y pulsa *Guardar identidad*.
+En la pestaña **Identidad y memoria** del panel está **quién es Luna**: nombre, creador, fecha de creación y propósito. Lo sabe siempre (va en cada respuesta de la IA), así que si alguien le pregunta en el directo quién es o quién la creó, contesta con esos datos. Por defecto, el creador es tu nick y la fecha es el 5 de diciembre de 2026; cámbialos y pulsa *Guardar identidad*.
 
 Debajo se ve cuánto ha aprendido (mensajes, datos, resúmenes, lugares) y el botón **Borrar memoria de Luna**: olvida todo lo aprendido y conserva solo su identidad. Funciona con Luna encendida o apagada y no se puede deshacer.
+
+### Personalidad
+
+En **Identidad y memoria → Personalidad** eliges cómo habla y reacciona. Siempre obedece tus órdenes, pero con su actitud:
+
+| Personalidad | Cómo es |
+|---|---|
+| Natural | Alegre y con cariño (la de siempre) |
+| Tóxica / Criticona | Tryhard: critica cómo construyes, peleas o minas, se burla si mueres y presume que te "carrea" |
+| Renegona / Resentida | Siempre cansada y de mal humor, siente que la explotas; suspira, reclama y guarda rencor |
+| Sarcástica / Ácida | Ironía fina y humor negro; aplaude tus errores y trata al chat de TikTok como un circo |
+| Tierna / Tsundere | Se preocupa por ti y celebra todo, pero se pone celosa si le haces más caso al chat |
+| Caótica / Impredecible | Exagera todo como una película: pánico por un zombi, o pelear contra el dragón a puños |
+
+La **intensidad** (1-10) decide cuánto se nota. Se aplica al momento, también en pleno directo. Aunque esté en 10 nunca insulta de verdad (físico, origen, género…) ni dice groserías fuertes, para que TikTok no penalice el directo.
+
+Además **reacciona a lo que pasa** con su personalidad: cuando mueres (y de qué), cuando consigues un logro, cuando te golpean, cuando muere ella, cuando le pegas tú, cuando ve un monstruo y cuando llega un regalo.
 
 ### Comentarios de TikTok mientras habla
 
@@ -211,6 +233,7 @@ Para un directo de 4 h, la conversación y TikTok usan `gpt-oss-20b` y las accio
 | `PTT:1/0`, `SEGUIR`, `QUIETO` | ESP-32S → bot |
 | `VOZ:<texto>` | sentidos → bot |
 | `TIKTOK:{"usuario","texto"}`, `REGALO:{"usuario","regalo","cantidad"}` | TikTok → bot |
+| `PERSONALIDAD:<modo>:<1-10>`, `RECARGAR_IDENTIDAD`, `BORRAR_MEMORIA` | panel → bot |
 
 El puerto no tiene contraseña: úsalo solo en tu red doméstica y no lo abras en el router.
 
