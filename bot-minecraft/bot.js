@@ -839,22 +839,32 @@ const PERSONALIDADES = {
   }
 };
 
-function leerPersonalidad(modo, intensidad) {
-  const clave = normalizar(String(modo || '')).replace(/[^a-z]/g, '');
+/** "toxica,caotica" -> varias a la vez. "natural" solo vale sola (con otras, sobra). */
+function leerPersonalidad(modos, intensidad) {
+  let lista = [...new Set(String(modos || '').split(',').map((m) => normalizar(m).replace(/[^a-z]/g, '')))]
+    .filter((m) => PERSONALIDADES[m]);
+  if (lista.length > 1) lista = lista.filter((m) => m !== 'natural');
   const n = parseInt(intensidad, 10);
-  return { modo: PERSONALIDADES[clave] ? clave : 'natural', intensidad: Number.isFinite(n) ? Math.min(10, Math.max(1, n)) : 5 };
+  return { modos: lista.length ? lista : ['natural'], intensidad: Number.isFinite(n) ? Math.min(10, Math.max(1, n)) : 5 };
 }
+const nombresPersonalidad = () => personalidad.modos.map((m) => PERSONALIDADES[m].nombre).join(' + ');
+const esNatural = () => personalidad.modos.length === 1 && personalidad.modos[0] === 'natural';
 let personalidad = leerPersonalidad(process.env.ASISTENTE_PERSONALIDAD, process.env.ASISTENTE_INTENSIDAD);
 
 /** Cambia la personalidad en vivo (desde el panel). */
 function cambiarPersonalidad(modo, intensidad) {
   personalidad = leerPersonalidad(modo, intensidad);
-  console.log(`[Personalidad] ${PERSONALIDADES[personalidad.modo].nombre} (intensidad ${personalidad.intensidad}/10)`);
+  console.log(`[Personalidad] ${nombresPersonalidad()} (intensidad ${personalidad.intensidad}/10)`);
 }
 
 /** Base de todas las respuestas: quién es, cómo habla y su personalidad activa. */
 function bloquePersonalidad() {
-  const activa = PERSONALIDADES[personalidad.modo];
+  const activas = personalidad.modos.map((m) => PERSONALIDADES[m]);
+  const textoPersonalidad = activas.length === 1
+    ? `PERSONALIDAD ACTIVA: ${activas[0].nombre}: ${activas[0].texto()}\n`
+    : `PERSONALIDAD ACTIVA: una mezcla de ${activas.length} facetas. Combínalas en una misma frase o alterna entre ellas según lo ` +
+      'que pase (no uses siempre la misma), como una persona con carácter complicado pero coherente:\n' +
+      activas.map((a) => `- ${a.nombre}: ${a.texto()}`).join('\n') + '\n';
   return (
     `Te llamas ${NOMBRE}. Eres ${g('una jugadora', 'un jugador')} real de Minecraft acompañando a ${identidad.creador || 'tu creador'} (el streamer) ` +
     'en su partida y en sus directos de TikTok Live. NO eres un asistente virtual y NUNCA actúas como un robot servicial: ' +
@@ -872,7 +882,7 @@ function bloquePersonalidad() {
     'Tu actitud es humor de personaje: aunque la intensidad sea 10, nunca insultes de verdad por el físico, el origen, el género ' +
     'u otros temas sensibles, ni uses odio, contenido sexual o datos personales. Nada de groserías fuertes (TikTok penaliza el directo): ' +
     'usa jerga gamer en su lugar ("noob", "skill issue", "manco", "GG"). Sin emojis ni markdown.\n' +
-    `PERSONALIDAD ACTIVA: ${activa.nombre}: ${activa.texto()}\n` +
+    textoPersonalidad +
     `INTENSIDAD: ${personalidad.intensidad}/10 (a mayor número, más marcada, exagerada y sin filtro es tu actitud).\n` +
     'No inventes cosas que no aparezcan en tu situación ni digas que hiciste algo que no hiciste. ' +
     'Si te preguntan quién eres, quién te creó, cuándo naciste o para qué existes, responde con los datos de "Quién eres". ' +
@@ -966,7 +976,8 @@ const FRASES = {
 
 /** Frase local de la personalidad activa para ese momento. */
 function frase(tipo, datos = {}) {
-  const lista = (FRASES[personalidad.modo]?.[tipo] || FRASES.natural[tipo])(datos);
+  // Con varias personalidades, cada vez habla una de ellas al azar.
+  const lista = (FRASES[elegir(personalidad.modos)]?.[tipo] || FRASES.natural[tipo])(datos);
   return elegir(lista);
 }
 
@@ -3685,7 +3696,7 @@ async function instintoIniciativa() {
 
   // Una de cada dos usa la IA: en 4 h eso ahorra unas 120 peticiones a Groq.
   if (iniciativas % 2 === 0) {
-    decir(personalidad.modo === 'natural' ? fraseLocalIniciativa() : frase('iniciativa'), { recordar: true });
+    decir(esNatural() ? fraseLocalIniciativa() : frase('iniciativa'), { recordar: true });
     return;
   }
   await enCola(async () => {
@@ -3703,7 +3714,7 @@ async function instintoIniciativa() {
     const respuesta = await consultarIA('iniciativa', sistemaCharla(), contenido);
     // Si mientras pensaba empezó otra cosa, se guarda el comentario.
     if (!botListo || enCombate || escuchando || ultimaActividad !== inicio) return;
-    decir(sinPreguntaFinal(respuesta) || (personalidad.modo === 'natural' ? fraseLocalIniciativa() : frase('iniciativa')), { recordar: true });
+    decir(sinPreguntaFinal(respuesta) || (esNatural() ? fraseLocalIniciativa() : frase('iniciativa')), { recordar: true });
   });
 }
 
@@ -4225,6 +4236,7 @@ async function conectarMinecraft() {
     bot.autoEat.setOpts({ minHunger: 15, minHealth: 0, returnToLastItem: true, bannedFood: COMIDA_PROHIBIDA });
     bot.autoEat.enableAuto();
     console.log(`[Minecraft] ${NOMBRE} está en el mundo (versión ${bot.version}).`);
+    console.log(`[Personalidad] ${nombresPersonalidad()} (intensidad ${personalidad.intensidad}/10)`);
     if (bot.registry.version['<']('1.13')) {
       // Antes de la 1.13 los bloques tenían otros nombres ("log" en vez de "oak_log"): talar, fabricar y casi todo falla.
       console.log(`[Minecraft] Ojo: la ${bot.version} es anterior a la 1.13 y ${NOMBRE} no la soporta. Podrá moverse y charlar, pero no talar ni fabricar.`);

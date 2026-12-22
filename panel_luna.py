@@ -1386,16 +1386,27 @@ class Panel:
         # Personalidad: se aplica al momento (también con Luna en marcha).
         self.separador(p, 20, 20)
         self.cabecera_tarjeta(p, "Personalidad", "theater_comedy", descripcion=(
-            f"Cómo habla y reacciona {NOMBRE} en el juego y en el directo. Siempre obedece tus órdenes, pero con su actitud. "
-            "Se aplica al instante, sin reiniciar."))
-        self.v_personalidad = tk.StringVar(value=leer_env().get("ASISTENTE_PERSONALIDAD", "natural") or "natural")
-        if self.v_personalidad.get() not in {p_[0] for p_ in personalidades()}:
-            self.v_personalidad.set("natural")
+            f"Cómo habla y reacciona {NOMBRE} en el juego y en el directo. Marca una o varias: si eliges varias, las mezcla "
+            "según el momento. Siempre obedece tus órdenes, pero con su actitud. Se aplica al instante, sin reiniciar."))
+        validas = [clave for clave, *_ in personalidades()]
+        guardadas = [m.strip() for m in leer_env().get("ASISTENTE_PERSONALIDAD", "").split(",")]
+        self.elegidas = [m for m in validas if m in guardadas]
+        if len(self.elegidas) > 1:
+            self.elegidas = [m for m in self.elegidas if m != "natural"]
+        self.elegidas = self.elegidas or ["natural"]
+        atajos = tk.Frame(p, bg=C.tarjeta)
+        atajos.pack(fill="x", pady=(0, px(10)))
+        Boton(atajos, "Todas", "check_box", pequeno=True, color_icono=C.primario,
+              comando=lambda: self.poner_personalidades([m for m in validas if m != "natural"])).pack(side="left")
+        Boton(atajos, "Solo natural", "sentiment_satisfied", pequeno=True,
+              comando=lambda: self.poner_personalidades(["natural"])).pack(side="left", padx=(px(6), 0))
+        self.lbl_elegidas = self.etiqueta(atajos, "", "mono_sm", C.primario)
+        self.lbl_elegidas.pack(side="right")
         intensidad = leer_env().get("ASISTENTE_INTENSIDAD", "5")
         self.v_intensidad = tk.IntVar(value=int(intensidad) if intensidad.isdigit() and 1 <= int(intensidad) <= 10 else 5)
         rejilla_p = tk.Frame(p, bg=C.tarjeta)
         rejilla_p.pack(fill="x", pady=(0, px(14)))
-        self.tarjetas_personalidad = {}
+        self.tarjetas_personalidad, self.marcas_personalidad = {}, {}
         for i, (clave, nombre, icono, descripcion) in enumerate(personalidades()):
             col, fil = i % 3, i // 3
             rejilla_p.columnconfigure(col, weight=1, uniform="p")
@@ -1405,6 +1416,9 @@ class Panel:
             cab.pack(fill="x")
             self.icono(cab, icono, C.primario if i % 2 == 0 else C.secundario, "ico_lg").pack(side="left", padx=(0, px(8)))
             self.etiqueta(cab, nombre, "titulo", C.texto).pack(side="left")
+            marca = self.icono(cab, "check_box_outline_blank", C.contorno)
+            marca.pack(side="right")
+            self.marcas_personalidad[clave] = marca
             d = self.etiqueta(t.cuerpo, descripcion)
             d.pack(anchor="w", fill="x", pady=(px(6), 0))
             t.cuerpo.bind("<Configure>", lambda e, lbl=d: lbl.configure(wraplength=max(100, e.width)), add="+")
@@ -1449,29 +1463,45 @@ class Panel:
         self.cargar_identidad()
 
     def elegir_personalidad(self, clave):
-        self.v_personalidad.set(clave)
+        """Clic en una tarjeta: marca o desmarca. «Natural» va sola: con otras no tiene sentido."""
+        if clave == "natural":
+            elegidas = ["natural"]
+        elif clave in self.elegidas:
+            elegidas = [m for m in self.elegidas if m != clave]
+        else:
+            elegidas = [m for m in self.elegidas if m != "natural"] + [clave]
+        self.poner_personalidades(elegidas or ["natural"])
+
+    def poner_personalidades(self, elegidas):
+        orden = [clave for clave, *_ in personalidades()]
+        self.elegidas = sorted(elegidas, key=orden.index)
         self.pintar_personalidad()
         self.aplicar_personalidad()
 
     def pintar_personalidad(self):
         for clave, t in self.tarjetas_personalidad.items():
-            elegida = self.v_personalidad.get() == clave
+            elegida = clave in self.elegidas
             t.colores(fondo=C.contenedor if elegida else C.hundido, borde=C.primario if elegida else C.borde)
+            self.marcas_personalidad[clave].configure(text=ic("check_box" if elegida else "check_box_outline_blank"),
+                                                      fg=C.primario if elegida else C.contorno)
         n = self.v_intensidad.get()
         self.lbl_intensidad.configure(text=f"{n}/10 · {nivel_intensidad(n)}")
+        cuantas = len(self.elegidas)
+        self.lbl_elegidas.configure(text="" if self.elegidas == ["natural"] else f"{cuantas} elegida{'s' if cuantas > 1 else ''}"
+                                    + (" · se mezclan" if cuantas > 1 else ""))
 
     def aplicar_personalidad(self):
-        modo, n = self.v_personalidad.get(), self.v_intensidad.get()
+        modo, n = ",".join(self.elegidas), self.v_intensidad.get()
         antes = leer_env()
         if antes.get("ASISTENTE_PERSONALIDAD") == modo and antes.get("ASISTENTE_INTENSIDAD") == str(n):
             return
         guardar_env({"ASISTENTE_PERSONALIDAD": modo, "ASISTENTE_INTENSIDAD": str(n)})
-        nombre = next(nom for clave, nom, _i, _d in personalidades() if clave == modo)
+        nombres = " + ".join(nom for clave, nom, _i, _d in personalidades() if clave in self.elegidas)
         if self.componentes["cerebro"].vivo:
             self.enviar_ws(f"PERSONALIDAD:{modo}:{n}")
-            self.sistema(f"Personalidad: {nombre} (intensidad {n}/10). Ya habla así.")
+            self.sistema(f"Personalidad: {nombres} (intensidad {n}/10). Ya habla así.")
         else:
-            self.sistema(f"Personalidad: {nombre} (intensidad {n}/10). Se usará al iniciar.")
+            self.sistema(f"Personalidad: {nombres} (intensidad {n}/10). Se usará al iniciar.")
 
     def poner_voces(self, guardada=""):
         opciones = [texto for _, texto in VOCES[self.v_genero.get()]]

@@ -42,7 +42,7 @@ Edita `.env` en la raíz (`.env.example` es la plantilla):
 | Variable | Valor |
 |---|---|
 | `ASISTENTE_NOMBRE`, `ASISTENTE_GENERO`, `ASISTENTE_VOZ` | Nombre, `chica`/`chico` y voz del asistente (pestaña **Identidad y memoria**) |
-| `ASISTENTE_PERSONALIDAD`, `ASISTENTE_INTENSIDAD` | `natural`, `toxica`, `renegona`, `sarcastica`, `tierna` o `caotica`, e intensidad 1-10 (se cambian en vivo desde el panel) |
+| `ASISTENTE_PERSONALIDAD`, `ASISTENTE_INTENSIDAD` | `natural`, `toxica`, `renegona`, `sarcastica`, `tierna` o `caotica` (o varias con comas: `toxica,caotica`), e intensidad 1-10 (se cambian en vivo desde el panel) |
 | `MC_JUGADOR` | Tu nick exacto (solo tú le das órdenes) |
 | `MC_SERVIDOR`, `MC_CUENTA`, `MC_CHAT` | Dónde juega (vacío = tu LAN), tipo de cuenta y chat (pestaña **Dónde jugar**) |
 | `MC_PUERTO` | Solo de reserva: el puerto LAN se detecta solo |
@@ -118,6 +118,8 @@ En **Identidad y memoria → Personalidad** eliges cómo habla y reacciona. Siem
 | Sarcástica / Ácida | Ironía fina y humor negro; aplaude tus errores y trata al chat de TikTok como un circo |
 | Tierna / Tsundere | Se preocupa por ti y celebra todo, pero se pone celosa si le haces más caso al chat |
 | Caótica / Impredecible | Exagera todo como una película: pánico por un zombi, o pelear contra el dragón a puños |
+
+Puedes **marcar varias** (o todas con el botón *Todas*): las mezcla según el momento, en una misma frase o alternándolas. *Natural* va sola: si eliges otra, se desmarca.
 
 La **intensidad** (1-10) decide cuánto se nota. Se aplica al momento, también en pleno directo. Aunque esté en 10 nunca insulta de verdad (físico, origen, género…) ni dice groserías fuertes, para que TikTok no penalice el directo.
 
