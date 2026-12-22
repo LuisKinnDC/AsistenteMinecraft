@@ -72,7 +72,7 @@ No compartas `.env` ni lo muestres en directo.
 
 | Zona del panel | Qué hay |
 |---|---|
-| Configuración | Nick, puerto (automático o manual), claves de Groq y Gemini (ocultas, con 👁 para verlas), voz y micrófono y TikTok. *Guardar configuración* lo escribe en `.env` |
+| Configuración | Nick, puerto (automático o manual), 2 claves de Groq y 2 de Gemini (ocultas, con 👁 para verlas; la segunda de cada una es opcional), voz y micrófono y TikTok. *Guardar configuración* lo escribe en `.env` |
 | Estado | Un punto por parte: gris apagado, amarillo arrancando o esperando, verde listo, rojo error. Incluye el puerto LAN en que entró |
 | Conversación | Lo que dices tú (por voz o escrito), lo que responde Luna, los comentarios de TikTok y sus acciones. Abajo puedes **escribirle a Luna** sin usar la voz |
 | Identidad y memoria | Quién es, su voz, su **personalidad** (con intensidad) y lo que ha aprendido |
@@ -195,7 +195,7 @@ No usa la tarjeta gráfica. Si alguna vez va justa, Whisper puede ir en la RTX c
 
 Las órdenes cortas y claras ("sígueme", "vamos a explorar", "quédate", "duerme"/"a dormir", "come algo", "vamos a casa", "esta es nuestra casa", "pica 10 de tierra", "trae madera", "tala 3 árboles", "caza un chancho", "siembra trigo", "planta un árbol", "abona", "cosecha", "hazme un pico de piedra", "craftea una mesa", "súbete al barco", "equípate la espada", "dame la tierra", "recupera mis cosas", "guarda todo") se entienden **sin IA**: no gastan cuota y responde al instante con una frase de su personalidad. Lo que es charla o un encargo con matices sí va a la IA. Lo mismo con la charla corta ("hola", "gracias", "jaja", "chau", "bien hecho"): contesta con su personalidad sin IA, y a un "ok" o "dale" suelto no contesta. Si le dices varias cosas seguidas mientras piensa, van juntas en una sola petición, y las frases fantasma que Whisper oye con ruido ("subtítulos por…", "gracias por ver") se descartan.
 
-Cada proveedor tiene su tarea para no robarse la cuota: la **charla** va a Gemini (cuota de Google, aparte), las **acciones** al gpt-oss-120b de Groq y los comentarios de **TikTok** a Qwen. Solo si uno se agota pasa al de otra tarea.
+Cada proveedor tiene su tarea para no robarse la cuota: la **charla** va a Gemini (cuota de Google, aparte), las **acciones** al gpt-oss-120b de Groq y los comentarios de **TikTok** a Qwen. Solo si uno se agota pasa al de otra tarea (detalles en la sección de cuotas).
 
 Una orden nueva con acciones cancela la anterior. Puedes conversar mientras trabaja. Cuando le das un encargo de trabajo (picar, talar, sembrar, cazar…) lo termina y **se queda allí**, aunque te vayas: no te sigue sola. Dile «sígueme» o «ven» para que vuelva contigo.
 
@@ -221,21 +221,21 @@ Los colores se cambian al principio de `voice_orb.py` (`LUNA_CLARA`, `LAVANDA`, 
 
 ## 5. Cuotas en directos largos
 
-| Uso | Modelo propio (clave 1 → clave 2) | Si se agota en las dos claves |
+Luna funciona con **2 claves de Gemini y 2 de Groq** (cada una de otra cuenta, todas gratis; la segunda de cada una es opcional). Cada proveedor tiene su tarea para no robarse la cuota:
+
+| Uso | Va primero a | Si se agota |
 |---|---|---|
-| Acciones en el juego | Groq `openai/gpt-oss-120b` | `gpt-oss-20b` → `qwen` → `gemini-3.1-flash-lite` → Gemma → reglas locales |
-| Comentarios de TikTok | Groq `qwen/qwen3.8-27b` | `gpt-oss-20b` → `gpt-oss-120b` → Gemini → Gemma |
-| Comentarios de TikTok que preguntan cómo funciona Minecraft | Groq `gpt-oss-120b` (Qwen y el 20b inventan datos del juego) | `qwen` → `gpt-oss-20b` → Gemini → Gemma |
-| Tu voz y el chat del juego | Groq `openai/gpt-oss-20b` | `gpt-oss-120b` → `qwen` → Gemini → Gemma |
-| Iniciativa propia | Groq `gpt-oss-20b` | frases locales (no gasta la cuota de los demás) |
+| Tu voz y el chat del juego | Gemini `gemini-3.1-flash-lite` (clave 1 → clave 2) | Groq `gpt-oss-120b` → `qwen` → `gpt-oss-20b` → Gemma |
+| Acciones complejas | Groq `openai/gpt-oss-120b` (clave 1 → clave 2) | `qwen` → `gpt-oss-20b` → Gemini → Gemma → reglas locales |
+| Comentarios de TikTok | Groq `qwen/qwen3.8-27b` (clave 1 → clave 2) | `gpt-oss-20b` → Gemini → `gpt-oss-120b` → Gemma |
+| TikTok que pregunta cómo funciona Minecraft | Groq `gpt-oss-120b` (Qwen y el 20b inventan datos del juego) | `qwen` → `gpt-oss-20b` → Gemini → Gemma |
+| Comentarios espontáneos, reacciones, resúmenes | Gemini (clave 2 → clave 1) → `gpt-oss-20b` | frases locales (no gasta la cuota de los demás) |
 
-Con una **segunda y tercera clave de Groq** (`GROQ_API_KEY_2` y `GROQ_API_KEY_3`, de otras cuentas, también en el panel), cada modelo de Groq se prueba con la clave 1, luego la 2 y luego la 3 antes de pasar al siguiente modelo. Con 3 claves y 3 modelos hay 9 cuotas gratuitas de Groq (unas 900 peticiones al día), además de la de Gemini.
+**Lo que no gasta nada:** las órdenes cortas y claras, la charla corta ("hola", "gracias", "jaja", "chau"), el "ok" suelto, el resumen al terminar una orden y las frases fantasma del micrófono (ver la sección de órdenes).
 
-Groq va primero porque es el único que responde siempre y rápido. Medido el 9 de diciembre de 2026, 4 rondas por modelo: Groq tardó 0,4–0,9 s en todas; `gemini-3.8-flash` no respondió ninguna vez en 30 s (por eso ya no se usa); `gemini-3.5-flash-lite` tarda ~7 s y a veces está saturado; Gemma tarda 16–28 s. Re-medido el mismo día: los Gemini más nuevos (3.8, 3.7, flash-latest) ya agotaban la cuota gratuita (error 429), así que el respaldo es `gemini-3.1-flash-lite`, que respondió siempre en 0,7–9 s. En Groq cada modelo tiene su propia cuota gratuita (1000 peticiones/día y 8000 tokens/min), así que acciones y conversación no se la quitan entre sí. Los modelos se pueden cambiar en `.env` con `LUNA_MODELO_GROQ`, `LUNA_MODELO_GROQ_ACCIONES`, `LUNA_MODELO_GEMINI` y `LUNA_MODELO_GEMMA`.
+En el plan gratuito de Groq cada modelo da **100 peticiones al día por clave** (y 8000 tokens/min): con dos claves y tres modelos son unas 600 al día. Luna lee en cada respuesta cuánto queda y salta sola al siguiente modelo o clave antes de que se acabe; en el panel (Consumo) verás «quedan N». Google no dice cuántas quedan: el registro muestra «N usadas hoy» y tus límites están en https://aistudio.google.com. Si queda poca cuota, los comentarios espontáneos y las reacciones usan frases sin IA para guardar la cuota para tus órdenes y la charla. Tus límites de Groq están en https://console.groq.com/settings/limits.
 
-Ante un `429`, el proveedor queda en pausa el tiempo que indique la API y se usa el siguiente. Para ahorrar, los regalos y la mitad de los comentarios espontáneos usan frases locales.
-
-Para un directo de 4 h, la conversación contigo y las acciones usan `gpt-oss-120b` (la conversación empieza por la clave 2 y las acciones por la 1, para no quitarse cuota), TikTok usa Qwen y los comentarios espontáneos `gpt-oss-20b`. En el plan gratuito de Groq cada modelo da **100 peticiones al día por clave** (y 8000 tokens/min): con dos claves y tres modelos son unas 600 al día. Luna lee en cada respuesta cuánto queda y salta sola al siguiente modelo o clave antes de que se acabe; si queda poca cuota, los comentarios espontáneos, los resúmenes y las reacciones usan frases sin IA para guardar la cuota para tus órdenes y la charla. En el panel (Consumo) verás «quedan N». Si el chat escribe `!ia` sin parar se puede llegar al límite por minuto; entonces responde Gemini (más lento) hasta que se recupera. Si te pasa a menudo, sube `COOLDOWN_S` en `tiktok_luna.py` a 20 o 30. Tus límites reales están en https://console.groq.com/settings/limits.
+Ante un `429`, el proveedor queda en pausa el tiempo que indique la API (o hasta que se renueve la cuota del día) y se usa el siguiente. Si el chat de TikTok escribe `!ia` sin parar se puede llegar al límite por minuto; si te pasa a menudo, sube `COOLDOWN_S` en `tiktok_luna.py` a 20 o 30. Los modelos se pueden cambiar en `.env` con `LUNA_MODELO_GROQ`, `LUNA_MODELO_GROQ_ACCIONES`, `LUNA_MODELO_GEMINI` y `LUNA_MODELO_GEMMA`.
 
 ## 6. Protocolo WebSocket (puerto 8080)
 

@@ -66,9 +66,9 @@ const CONFIG = {
   nombreBot: process.env.MC_BOT || nickDe(NOMBRE),
   wsPuerto: Number(process.env.WS_PUERTO || 8080),
   geminiKey: process.env.GEMINI_API_KEY || '',
+  geminiKey2: process.env.GEMINI_API_KEY_2 || '', // segunda cuenta de Google: su propia cuota, se usa al agotarse la primera
   groqKey: process.env.GROQ_API_KEY || '',
   groqKey2: process.env.GROQ_API_KEY_2 || '', // segunda cuenta: su propia cuota, se usa al agotarse la primera
-  groqKey3: process.env.GROQ_API_KEY_3 || '', // tercera cuenta (opcional): más cuota todavía
   groqUrl: process.env.GROQ_URL || 'https://api.groq.com/openai/v1/chat/completions',
   geminiUrl: process.env.GEMINI_URL || undefined,
   archivoMemoria: process.env.LUNA_MEMORIA || path.join(__dirname, 'memoria_luna.json')
@@ -1302,13 +1302,16 @@ const PALABRAS_ACCION = [
 ];
 const REGEX_ACCION = new RegExp(`\\b(?:${PALABRAS_ACCION.join('|')})\\b`);
 
-const genai = CONFIG.geminiKey
+// Un cliente de Google por clave (cada cuenta tiene su propia cuota gratis).
+const clienteGoogle = (clave) => clave
   ? new GoogleGenAI({
-      apiKey: CONFIG.geminiKey,
+      apiKey: clave,
       // Sin reintentos internos: ante un 429 interesa saltar ya al siguiente modelo.
       httpOptions: { baseUrl: CONFIG.geminiUrl, retryOptions: { attempts: 1 } }
     })
   : null;
+const genai = clienteGoogle(CONFIG.geminiKey);
+const genai2 = clienteGoogle(CONFIG.geminiKey2);
 
 class ErrorIA extends Error {
   constructor(mensaje, estado, esperaMs) {
@@ -1397,9 +1400,9 @@ async function llamarGroq(modelo, clave, sistema, contenido, { json = false, car
   return datos.choices?.[0]?.message?.content;
 }
 
-async function llamarGoogle(modelo, nivel, limiteMs, sistema, contenido, { json = false } = {}) {
+async function llamarGoogle(cliente, modelo, nivel, limiteMs, sistema, contenido, { json = false } = {}) {
   try {
-    const res = await genai.models.generateContent({
+    const res = await cliente.models.generateContent({
       model: modelo,
       contents: contenido,
       config: {
@@ -1425,34 +1428,40 @@ const PROVEEDORES = {
   // Un "carril" por modelo y por clave: si la cuota de la clave 1 se agota (429), sigue la clave 2 con el mismo modelo.
   ...Object.fromEntries(
     [['groq', MODELO_GROQ], ['groq120', MODELO_GROQ_ACCIONES], ['qwen', MODELO_QWEN]].flatMap(([nombre, modelo]) =>
-      [[nombre, CONFIG.groqKey], [`${nombre}_2`, CONFIG.groqKey2], [`${nombre}_3`, CONFIG.groqKey3]].map(([carril, clave]) => [
+      [[nombre, CONFIG.groqKey], [`${nombre}_2`, CONFIG.groqKey2]].map(([carril, clave]) => [
         carril,
         { activo: Boolean(clave), pausaHasta: 0, fallos: 0, llamar: (s, c, o) => llamarGroq(modelo, clave, s, c, { ...o, carril }) }
       ])
     )
   ),
-  gemini: { activo: Boolean(genai), pausaHasta: 0, fallos: 0, llamar: (s, c, o) => llamarGoogle(MODELO_GEMINI, null, 12_000, s, c, o) },
-  gemma: { activo: Boolean(genai), pausaHasta: 0, fallos: 0, llamar: (s, c, o) => llamarGoogle(MODELO_GEMMA, ThinkingLevel.MINIMAL, 25_000, s, c, o) }
+  ...Object.fromEntries(
+    [['gemini', genai], ['gemini_2', genai2]].flatMap(([carril, cliente]) => [
+      [carril, { activo: Boolean(cliente), pausaHasta: 0, fallos: 0, llamar: (s, c, o) => llamarGoogle(cliente, MODELO_GEMINI, null, 12_000, s, c, o) }],
+      [carril.replace('gemini', 'gemma'), { activo: Boolean(cliente), pausaHasta: 0, fallos: 0,
+        llamar: (s, c, o) => llamarGoogle(cliente, MODELO_GEMMA, ThinkingLevel.MINIMAL, 25_000, s, c, o) }]
+    ])
+  )
 };
 
 const RUTAS = {
   // Cada uso tiene su propio modelo (y cada modelo, su propia cuota por clave): no se roban tokens entre sí.
   // Solo cuando el suyo se agota en las dos claves, se pasa al de otro uso.
   // Cada proveedor tiene su tarea, así no se roban la cuota entre sí:
-  //   charla (tu voz y el chat)  -> Gemini (cuota de Google, aparte de Groq; responde en ~1-2 s y habla bien en peruano)
+  //   charla (tu voz y el chat)  -> Gemini clave 1 y luego clave 2 (cuota de Google, aparte de Groq; ~1-2 s, habla bien en peruano)
+  //   comentarios espontáneos    -> Gemini clave 2 primero, para dejar la clave 1 a la charla
   //   acciones                   -> gpt-oss-120b de Groq (clave 1 y luego clave 2)
   //   TikTok                     -> Qwen de Groq (clave 1 y luego clave 2)
   // Solo cuando el suyo se agota se pasa a los de otra tarea. El 20b no va a la charla: se perdía con personalidades fuertes.
-  charla: ['gemini', 'groq120_3', 'groq120_2', 'qwen_3', 'qwen_2', 'qwen', 'groq_3', 'groq_2', 'groq', 'groq120', 'gemma'],
-  tiktok: ['qwen', 'qwen_2', 'qwen_3', 'groq_2', 'groq_3', 'groq', 'gemini', 'groq120_3', 'groq120_2', 'groq120', 'gemma'], // comentarios del directo
+  charla: ['gemini', 'gemini_2', 'groq120_2', 'qwen_2', 'qwen', 'groq_2', 'groq', 'groq120', 'gemma', 'gemma_2'],
+  tiktok: ['qwen', 'qwen_2', 'groq_2', 'groq', 'gemini_2', 'gemini', 'groq120_2', 'groq120', 'gemma_2', 'gemma'], // comentarios del directo
   // Comentarios que preguntan cómo funciona Minecraft: Qwen y el 20b inventan datos del juego; el 120b acierta.
   // Son pocos, así que apenas gastan la cuota de acciones.
-  tiktok_juego: ['groq120', 'groq120_2', 'groq120_3', 'qwen', 'qwen_2', 'qwen_3', 'groq', 'groq_2', 'groq_3', 'gemini', 'gemma'],
-  accion: ['groq120', 'groq120_2', 'groq120_3', 'qwen_2', 'qwen_3', 'qwen', 'groq_2', 'groq_3', 'groq', 'gemini', 'gemma'],
+  tiktok_juego: ['groq120', 'groq120_2', 'qwen', 'qwen_2', 'groq', 'groq_2', 'gemini_2', 'gemini', 'gemma_2', 'gemma'],
+  accion: ['groq120', 'groq120_2', 'qwen_2', 'qwen', 'groq_2', 'groq', 'gemini_2', 'gemini', 'gemma_2', 'gemma'],
   // La iniciativa propia nunca gasta la cuota de acciones: si Groq no está, usa frases locales.
   // Comentarios espontáneos, reacciones y resúmenes: primero Gemini (otra cuota, aparte de Groq); si no, el 20b.
   // Si todo eso se agota (o queda poca), frases locales: nunca gasta la cuota de TikTok ni de acciones.
-  iniciativa: ['gemini', 'groq', 'groq_2', 'groq_3']
+  iniciativa: ['gemini_2', 'gemini', 'groq', 'groq_2']
 };
 
 function pausaPorError(err, fallos) {
