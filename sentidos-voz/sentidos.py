@@ -15,8 +15,9 @@ from collections import deque
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
+import ctypes
+
 import edge_tts
-import keyboard
 import numpy as np
 import pygame
 import sounddevice as sd
@@ -26,6 +27,11 @@ from faster_whisper import WhisperModel
 # ---------------------------------------------------------------- Configuración
 URI_BOT = os.environ.get("LUNA_WS", "ws://localhost:8080")
 TECLA_HABLAR = "v"
+# Se pregunta a Windows si la tecla está pulsada ahora mismo (GetAsyncKeyState): funciona tenga el foco
+# la ventana que tenga, y no depende de un "gancho" de teclado, que Windows quita en silencio si el
+# programa tarda en responder (por ejemplo, mientras carga Whisper).
+CODIGO_TECLA = ord(TECLA_HABLAR.upper())
+_estado_tecla = ctypes.windll.user32.GetAsyncKeyState
 # Nombre, género y voz del asistente: se eligen en el panel.
 NOMBRE = os.environ.get("ASISTENTE_NOMBRE", "").strip() or "Luna"
 ES_CHICO = os.environ.get("ASISTENTE_GENERO", "").lower() == "chico"
@@ -183,7 +189,7 @@ class Sentidos:
 
     # ---------------------------------------------------------------------- Oído
     def presionado(self):
-        return self.boton_esp32 or keyboard.is_pressed(TECLA_HABLAR)
+        return self.boton_esp32 or bool(_estado_tecla(CODIGO_TECLA) & 0x8000)
 
     async def bucle_oido(self):
         self.microfono.abrir()

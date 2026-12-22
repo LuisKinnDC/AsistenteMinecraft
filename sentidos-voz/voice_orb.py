@@ -4,8 +4,10 @@
   Click derecho               : menú (subtítulos, tamaño, fondo, cerrar)
 
 Para el directo, captura esta ventana ("Luna Orbe") con "Captura de ventana" en TikTok LIVE Studio u OBS.
-El fondo "oscuro" (o "verde", para quitarlo con chroma key) se captura siempre; el "transparente" queda más
-bonito en tu pantalla, pero algunos programas no pueden capturarlo.
+Por defecto el fondo es transparente en tu pantalla; en la captura sale negro (quítalo con el filtro "Color key"
+o déjalo como tarjeta oscura). También hay fondo "oscuro" y "verde" (chroma key): clic derecho > Fondo, o la pestaña
+Orbe del panel. Con el fondo transparente, para arrastrarlo pincha sobre los puntos o sobre los subtítulos.
+El orbe nunca toma el foco: Minecraft lo conserva aunque el orbe aparezca o lo arrastres.
 
 Minecraft debe estar en modo ventana o pantalla completa sin bordes.
 
@@ -48,6 +50,12 @@ ARCHIVO_CONFIG = Path(os.environ.get("LUNA_ORB_CONFIG", Path(__file__).resolve()
 
 TAMANOS = {"Pequeño": 140, "Mediano": 200, "Grande": 280}  # lado de la esfera (a escala 100 %)
 FONDOS = {"oscuro": (12, 14, 21), "verde": (0, 255, 0), "transparente": None}
+# Transparente = "color clave": Windows no dibuja los píxeles de este color (en tu pantalla se ve lo de detrás), pero
+# la ventana se pinta de forma normal, así que los programas de directo SÍ la capturan (ese color sale casi negro).
+# La transparencia por píxel (UpdateLayeredWindow) se ve más suave, pero "Captura de ventana" la ve vacía.
+CLAVE = (1, 2, 3)
+BORDE_PUNTOS = (12, 14, 21)  # los bordes suaves de los puntos se mezclan con este tono oscuro
+UMBRAL_CLAVE = 0.06          # por debajo de esta opacidad, el píxel es transparente
 ANCHO_TEXTO = 1.7   # ancho de la ventana respecto a la esfera (para que quepan los subtítulos)
 ALTO_TEXTO = 0.5    # alto de la zona de subtítulos respecto a la esfera
 FPS = 40
@@ -336,7 +344,12 @@ gdi32.SelectObject.restype = wintypes.HGDIOBJ
 gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
 
 GWL_EXSTYLE, GA_ROOT, ULW_ALPHA = -20, 2, 2
-WS_EX_TOOLWINDOW, WS_EX_APPWINDOW, WS_EX_LAYERED = 0x80, 0x40000, 0x80000
+WS_EX_TOOLWINDOW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE = 0x80, 0x40000, 0x80000, 0x08000000
+HWND_TOPMOST = wintypes.HWND(-1)
+SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x1, 0x2, 0x10
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 
 
 def ventana_raiz(widget):
@@ -345,42 +358,13 @@ def ventana_raiz(widget):
 
 
 def hacer_capturable(hwnd, transparente):
-    """Ventana "de aplicación" (no de herramienta): así sale en la lista de "Captura de ventana"."""
+    """Ventana "de aplicación" (no de herramienta), para que salga en la lista de "Captura de ventana",
+    y que nunca se activa: Minecraft conserva el foco aunque el orbe aparezca o lo muevas."""
     estilo = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-    estilo = (estilo & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW
+    estilo = (estilo & ~WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW | WS_EX_NOACTIVATE
     estilo = estilo | WS_EX_LAYERED if transparente else estilo & ~WS_EX_LAYERED
     user32.SetWindowLongW(hwnd, GWL_EXSTYLE, estilo)
     return estilo
-
-
-class VentanaTranslucida:
-    """Pinta imágenes BGRA en la ventana conservando la opacidad de cada píxel (fondo transparente)."""
-
-    def __init__(self, hwnd):
-        self.hwnd = hwnd
-        self.dc = gdi32.CreateCompatibleDC(None)
-        self.mapa = None
-
-    def redimensionar(self, ancho, alto):
-        cabecera = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), ancho, -alto, 1, 32)  # alto negativo: de arriba abajo
-        bits = ctypes.c_void_p()
-        mapa = gdi32.CreateDIBSection(self.dc, ctypes.byref(cabecera), 0, ctypes.byref(bits), None, 0)
-        if not mapa:
-            raise ctypes.WinError(ctypes.get_last_error())
-        gdi32.SelectObject(self.dc, mapa)
-        if self.mapa:
-            gdi32.DeleteObject(self.mapa)
-        self.mapa = mapa
-        memoria = (ctypes.c_ubyte * (ancho * alto * 4)).from_address(bits.value)
-        self.pixeles = np.frombuffer(memoria, dtype=np.uint8).reshape(alto, ancho, 4)
-        self.tamano = wintypes.SIZE(ancho, alto)
-
-    def pintar(self, bgra, x, y):
-        self.pixeles[:] = bgra
-        user32.UpdateLayeredWindow(
-            self.hwnd, None, ctypes.byref(wintypes.POINT(x, y)), ctypes.byref(self.tamano), self.dc,
-            ctypes.byref(wintypes.POINT(0, 0)), 0, ctypes.byref(BLENDFUNCTION(0, 0, 255, 1)), ULW_ALPHA,
-        )
 
 
 def area_pantallas():
@@ -433,7 +417,6 @@ class VoiceOrb:
         self.particulas = Particulas()
         self.subtitulos = Subtitulos()
         self.hwnd = ventana_raiz(self.raiz)
-        self.translucida = None
         self.crear_menu()
         self.aplicar_tamano()
         self.aplicar_fondo()
@@ -452,7 +435,7 @@ class VoiceOrb:
     # ------------------------------------------------------------- Configuración
     @staticmethod
     def cargar_config():
-        config = {"x": None, "y": None, "tamano": "Mediano", "globo": True, "fondo": "oscuro"}
+        config = {"x": None, "y": None, "tamano": "Mediano", "globo": True, "fondo": "transparente"}
         try:
             guardado = json.loads(ARCHIVO_CONFIG.read_text(encoding="utf-8"))
             config.update({k: v for k, v in guardado.items() if k in config})
@@ -461,7 +444,7 @@ class VoiceOrb:
         if config["tamano"] not in TAMANOS:
             config["tamano"] = "Mediano"
         if config["fondo"] not in FONDOS:
-            config["fondo"] = "oscuro"
+            config["fondo"] = "transparente"
         if not all(isinstance(config[k], int) for k in ("x", "y")):
             config["x"] = config["y"] = None
         return config
@@ -490,17 +473,22 @@ class VoiceOrb:
             tamanos.add_radiobutton(label=nombre, value=nombre, variable=self.var_tamano, command=self.cambiar_tamano)
         self.menu.add_cascade(label="Tamaño", menu=tamanos)
         fondos = tk.Menu(self.menu, tearoff=0)
-        for valor, texto in (("oscuro", "Oscuro (para capturar)"), ("verde", "Verde (chroma key)"), ("transparente", "Transparente")):
+        for valor, texto in (("transparente", "Transparente"), ("oscuro", "Oscuro (si no se captura bien)"), ("verde", "Verde (chroma key)")):
             fondos.add_radiobutton(label=texto, value=valor, variable=self.var_fondo, command=self.cambiar_fondo)
         self.menu.add_cascade(label="Fondo", menu=fondos)
         self.menu.add_separator()
         self.menu.add_command(label="Cerrar", command=self.raiz.destroy)
 
     def abrir_menu(self, evento):
+        # Un menú necesita que su ventana esté activa para cerrarse bien; al terminar, el foco vuelve al juego.
+        anterior = user32.GetForegroundWindow()
+        user32.SetForegroundWindow(self.hwnd)
         try:
             self.menu.tk_popup(evento.x_root, evento.y_root)
         finally:
             self.menu.grab_release()
+            if anterior and anterior != self.hwnd:
+                user32.SetForegroundWindow(anterior)
 
     def cambiar_globo(self):
         self.config["globo"] = self.var_globo.get()
@@ -531,8 +519,6 @@ class VoiceOrb:
         self.subtitulos.preparar(self.ancho, self.alto_texto, self.escala)
         self.foto = ImageTk.PhotoImage(Image.new("RGB", (self.ancho, self.alto)))
         self.lienzo.configure(image=self.foto, width=self.ancho, height=self.alto)
-        if self.translucida:
-            self.translucida.redimensionar(self.ancho, self.alto)
         x0, y0, ancho, alto = area_pantallas()
         x, y = self.config["x"], self.config["y"]
         if x is None:
@@ -545,28 +531,33 @@ class VoiceOrb:
 
     def aplicar_fondo(self):
         transparente = FONDOS[self.config["fondo"]] is None
+        # Al mostrarse, Windows activaría el orbe y Minecraft perdería el foco (la V y el ratón dejarían de ir al juego):
+        # se recuerda qué ventana lo tenía y se le devuelve.
+        anterior = user32.GetForegroundWindow()
         # Tk vuelve a poner sus estilos al mostrar la ventana: se aplican los nuestros justo después.
         self.raiz.withdraw()
         hacer_capturable(self.hwnd, transparente)
         self.raiz.deiconify()
-        self.raiz.after(50, lambda: hacer_capturable(self.hwnd, transparente))
-        if transparente:
-            self.translucida = VentanaTranslucida(self.hwnd)
-            self.translucida.redimensionar(self.ancho, self.alto)
-        else:
-            self.translucida = None
-            color = "#%02x%02x%02x" % FONDOS[self.config["fondo"]]
-            self.raiz.configure(bg=color)
-            self.lienzo.configure(bg=color)
+
+        def terminar():
+            hacer_capturable(self.hwnd, transparente)
+            if transparente:
+                self.raiz.attributes("-transparentcolor", "#%02x%02x%02x" % CLAVE)
+            if anterior and anterior != self.hwnd and user32.GetForegroundWindow() == self.hwnd:
+                user32.SetForegroundWindow(anterior)
+        self.raiz.after(50, terminar)
+        color = "#%02x%02x%02x" % (CLAVE if transparente else FONDOS[self.config["fondo"]])
+        self.raiz.configure(bg=color)
+        self.lienzo.configure(bg=color)
+        self.raiz.attributes("-transparentcolor", color if transparente else "")
         self.colocar()
 
     def colocar(self):
         self.raiz.geometry(f"{self.ancho}x{self.alto}+{self.config['x']}+{self.config['y']}")
 
     def mantener_encima(self):
-        """Minecraft sin bordes puede taparlo al recuperar el foco."""
-        self.raiz.attributes("-topmost", True)
-        self.raiz.lift()
+        """Minecraft sin bordes puede taparlo al recuperar el foco. Se sube encima SIN activarlo (no roba el foco)."""
+        user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
         self.raiz.after(2000, self.mantener_encima)
 
     # ------------------------------------------------------------------ Arrastre
@@ -637,16 +628,11 @@ class VoiceOrb:
         self.procesar_mensajes(ahora)
         luz, opacidad = self.componer(ahora, dt)
         fondo = FONDOS[self.config["fondo"]]
-        if fondo is None and self.translucida:
-            bgra = np.empty((self.alto, self.ancho, 4), dtype=np.uint8)
-            for destino, origen in enumerate((2, 1, 0)):
-                bgra[..., destino] = luz[..., origen] * 255
-            bgra[..., 3] = np.ceil(opacidad * 255)
-            self.translucida.pintar(bgra, self.config["x"], self.config["y"])
-        else:
-            color = np.array(fondo or (0, 0, 0), dtype=np.float32) / 255
-            rgb = luz + color * (1 - opacidad[..., None])
-            self.foto.paste(Image.fromarray((np.clip(rgb, 0, 1) * 255).astype(np.uint8)))
+        color = np.array(fondo or BORDE_PUNTOS, dtype=np.float32) / 255
+        rgb = (np.clip(luz + color * (1 - opacidad[..., None]), 0, 1) * 255).astype(np.uint8)
+        if fondo is None:
+            rgb[opacidad < UMBRAL_CLAVE] = CLAVE  # estos píxeles no se dibujan: se ve lo que hay detrás
+        self.foto.paste(Image.fromarray(rgb))
         gastado = (time.monotonic() - ahora) * 1000
         self.raiz.after(max(1, round(1000 / FPS - gastado)), self.cuadro)
 

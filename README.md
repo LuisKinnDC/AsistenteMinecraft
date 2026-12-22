@@ -93,7 +93,7 @@ Luna lee el chat y los regalos de tu directo a partir de tu **usuario de TikTok*
 2. En el panel marca **Conectar TikTok Live (directo)**, comprueba tu usuario y pulsa **▶ Iniciar**. Puedes hacerlo antes de empezar a emitir: hasta que no estés en directo verás *"esperando el directo"* y reintenta cada 30 s.
 3. En TikTok LIVE Studio:
    - **Minecraft:** fuente *Captura de juego* o *Captura de ventana*.
-   - **Orbe y subtítulos de Luna:** añade *Captura de ventana* y elige **«Luna Orbe»** (o el nombre de tu asistente). Es una sola ventana con la esfera arriba y lo que dice escrito debajo. Con el fondo **Oscuro** (el de serie) se captura siempre; con **Verde**, añade el filtro *Chroma key* para que solo se vean la esfera y los subtítulos. El fondo se cambia en la pestaña **Orbe** del panel o con clic derecho sobre el orbe. La ventana tiene que seguir abierta: muévela a un rincón o a otro monitor.
+   - **Orbe y subtítulos de Luna:** añade *Captura de ventana* y elige **«Luna Orbe»** (o el nombre de tu asistente). Es una sola ventana con la esfera arriba y lo que dice escrito debajo. En tu pantalla su fondo es transparente; en la captura sale negro: quítalo con el filtro *Color key* (negro) o déjalo como tarjeta oscura. También puedes elegir fondo **Oscuro** o **Verde** (para *Chroma key*) en la pestaña **Orbe** del panel o con clic derecho sobre el orbe. La ventana tiene que seguir abierta: muévela a un rincón o a otro monitor. Nunca le quita el foco a Minecraft.
    - **Voz de Luna:** sale por el audio de Windows, así que entra con el *audio del sistema/escritorio* de LIVE Studio. Tu micrófono, como siempre.
 4. Empieza el directo. En el panel, TikTok pasa a **"en directo"** y los comentarios aparecen en la conversación.
 5. Tus espectadores escriben **`!ia` + su mensaje** (vale `!ia`, `!IA` o `!Ia`). Solo conversa con ellos: nunca ejecuta acciones en tu mundo por un comentario.
@@ -162,7 +162,7 @@ No usa la tarjeta gráfica. Si alguna vez va justa, Whisper puede ir en la RTX c
 
 ## 4. Uso
 
-**Voz:** mantén `V`, habla y suelta. Si Luna está hablando, `V` la interrumpe. La tecla también se detecta mientras escribes en el chat del juego.
+**Voz:** mantén `V`, habla y suelta. Si Luna está hablando, `V` la interrumpe. Funciona tenga el foco la ventana que tenga (se le pregunta a Windows por la tecla, sin ganchos de teclado), así que también se detecta mientras escribes en el chat del juego.
 
 **Chat del juego:** cualquier mensaje que contenga "Luna" o empiece por `!`.
 
@@ -192,7 +192,7 @@ Una orden nueva con acciones cancela la anterior. Puedes conversar mientras trab
 
 **Cerebro:** la IA recibe lo que Luna ve (animales, minerales, agua, lava, aldeas y qué haces tú) y sus recuerdos: datos que le cuentas y un resumen de cada sesión, guardados en `memoria_luna.db` (SQLite, incluido en Node: no hay que instalar nada). Guarda todo sin límite y, cuando le hablas, busca en todas las sesiones lo relacionado con lo que dices. Si tenías un `memoria_luna.json` antiguo, lo pasa sola a la base de datos y deja el original como `.migrado`. Para mirar la memoria a mano sirve [DB Browser for SQLite](https://sqlitebrowser.org/). Si un paso de una orden falla, le cuenta a la IA qué pasó y esta busca otra forma (hasta 2 veces). Si pasan unos minutos sin órdenes, hace sola algo útil: asar carne, guardar en el cofre, hacerse armas, talar o llenar el cubo. Se desactiva con `LUNA_INICIATIVA=0` en `.env`. No provoca a endermans ni piglins. Huye de los creepers y, si no lleva espada ni hacha o le quedan menos de 4 corazones, de cualquier monstruo. Abre las puertas de madera y las cierra al alejarse. En árboles altos sube con una torre de tierra y después la quita.
 
-**Orbe:** una esfera de 720 partículas lila e índigo, con lo que dice Luna escrito debajo. Arrástrala con click izquierdo; el click derecho abre el menú (subtítulos, tamaño, fondo, cerrar). Minecraft debe estar en ventana o pantalla completa sin bordes. Para el directo, captura su ventana (ver arriba).
+**Orbe:** una esfera de 720 partículas lila e índigo, con lo que dice Luna escrito debajo. Arrástrala con click izquierdo (con fondo transparente, pinchando sobre los puntos o los subtítulos); el click derecho abre el menú (subtítulos, tamaño, fondo, cerrar). Minecraft debe estar en ventana o pantalla completa sin bordes. Para el directo, captura su ventana (ver arriba).
 
 | Orbe | Estado |
 |---|---|

@@ -560,8 +560,8 @@ POSICIONES_ORBE = ["Donde la dejé (arrastrándola)", "Esquina inferior derecha"
                    "Esquina superior derecha", "Esquina superior izquierda"]
 TAMANOS_ORBE = {"Pequeño": 140, "Mediano": 200, "Grande": 280}  # lado de la esfera, los mismos que voice_orb.py
 ORBE_ANCHO, ORBE_ALTO = 1.7, 1.5  # la ventana del orbe mide lado x 1.7 de ancho y lado x 1.5 de alto (esfera + subtítulos)
-FONDOS_ORBE = {"oscuro": "Oscuro (recomendado para capturar)", "verde": "Verde (para quitarlo con chroma key)",
-               "transparente": "Transparente (solo para tu pantalla)"}
+FONDOS_ORBE = {"transparente": "Transparente", "oscuro": "Oscuro (si tu programa no captura el transparente)",
+               "verde": "Verde (para quitarlo con chroma key)"}
 
 # Voces en español de edge-tts (gratis, sin clave).
 VOCES = {
@@ -1672,7 +1672,7 @@ class Panel:
         Marca(controles, "Abrir el orbe al pulsar «Iniciar»", self.v_orbe, comando=self.guardar_orbe, fuente="cuerpo_sm").pack(anchor="w")
         Marca(controles, "Subtítulos debajo del orbe", self.v_orbe_globo, comando=self.guardar_orbe,
               fuente="cuerpo_sm").pack(anchor="w", pady=(px(4), px(10)))
-        self.v_orbe_fondo = tk.StringVar(value=FONDOS_ORBE.get(config.get("fondo", "oscuro"), FONDOS_ORBE["oscuro"]))
+        self.v_orbe_fondo = tk.StringVar(value=FONDOS_ORBE.get(config.get("fondo", "transparente"), FONDOS_ORBE["transparente"]))
         self.v_orbe_pos = tk.StringVar(value=self.posicion_orbe(config))
         tamanos = [f"{n} ({a} px)" for n, a in TAMANOS_ORBE.items()]
         self.v_orbe_tam = tk.StringVar(value=next((v for v in tamanos if v.startswith(config.get("tamano", "Mediano"))), tamanos[1]))
@@ -1692,8 +1692,9 @@ class Panel:
         pasos = self.etiqueta(d, (
             f"1. Pulsa «Iniciar» (o «Probar orbe») para abrir la ventana del orbe.   "
             f"2. En LIVE Studio u OBS añade «Captura de ventana» y elige «{NOMBRE} Orbe».   "
-            "3. Colócala donde quieras en tu escena. Con fondo «Verde», añade el filtro «Chroma key» para que solo se vean la esfera "
-            "y los subtítulos. El orbe tiene que seguir abierto (puedes moverlo a un rincón o a otro monitor)."))
+            "3. Colócala donde quieras en tu escena. Si el fondo transparente sale negro o vacío en tu programa, elige «Oscuro», o «Verde» "
+            "y el filtro «Chroma key». El orbe tiene que seguir abierto (puedes moverlo a un rincón o a otro monitor) y nunca le quita "
+            "el foco a Minecraft."))
         pasos.pack(anchor="w", fill="x", pady=(px(8), 0))
         d.bind("<Configure>", lambda e: pasos.configure(wraplength=max(200, e.width)), add="+")
 
@@ -1767,7 +1768,7 @@ class Panel:
         try:
             return json.loads(ARCHIVO_ORBE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {"x": None, "y": None, "tamano": "Mediano", "globo": True, "fondo": "oscuro", "activo": True}
+            return {"x": None, "y": None, "tamano": "Mediano", "globo": True, "fondo": "transparente", "activo": True}
 
     def coordenadas_orbe(self, posicion, tamano):
         lado = TAMANOS_ORBE.get(tamano, 200) * ESCALA
@@ -1787,7 +1788,7 @@ class Panel:
     def guardar_orbe(self):
         config = self.leer_orbe()
         tamano = self.v_orbe_tam.get().split(" (")[0]
-        fondo = next((k for k, v in FONDOS_ORBE.items() if v == self.v_orbe_fondo.get()), "oscuro")
+        fondo = next((k for k, v in FONDOS_ORBE.items() if v == self.v_orbe_fondo.get()), "transparente")
         config.update({"tamano": tamano, "globo": self.v_orbe_globo.get(), "fondo": fondo, "activo": self.v_orbe.get()})
         config.pop("en_pantalla", None)
         coordenadas = self.coordenadas_orbe(self.v_orbe_pos.get(), tamano)
