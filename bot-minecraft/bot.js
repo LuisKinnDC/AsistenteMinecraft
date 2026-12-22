@@ -1083,7 +1083,8 @@ const sistemaAccion = () =>
   'RECORDAR:dato -> guarda un dato duradero en tu memoria\n' +
   'SEMBRAR:semilla:cantidad -> ara con azada (la fabrica si no tiene) y siembra cerca del agua (wheat_seeds, carrot, potato, beetroot_seeds; vacío = la que lleve)\n' +
   'COSECHAR -> recoge los cultivos maduros de alrededor y los vuelve a sembrar\n' +
-  'SEGUIR -> sigue al jugador; QUIETO -> se detiene y espera\n' +
+  'SEGUIR -> sigue al jugador (SOLO si te pide que lo sigas o vayas con él: "sígueme", "ven", "vamos"); QUIETO -> se detiene y espera. ' +
+  'Al terminar un encargo te quedas donde estás: NO añadas SEGUIR al final de los encargos\n' +
   'Reglas: respeta la cantidad exacta pedida. Si te pide hacer algo, SIEMPRE incluye las acciones: no basta con decir que lo harás. ' +
   'Que te falten materiales NO es motivo para negarte: CRAFTEAR y CONSEGUIR los consiguen solos (explorando si hace falta). ' +
   'Solo deja "acciones" vacío si solo conversa, o si es algo imposible con estas acciones (construir edificios, ir al Nether); entonces explícalo en "decir". ' +
@@ -3447,7 +3448,28 @@ async function ejecutarPlan(acciones) {
 const REINTENTOS_IA = 2;
 
 /** Bucle de agente: ejecuta, y si algo falla le cuenta a la IA qué pasó para que busque otra forma. */
+// Encargos del jugador en curso: mientras haya uno (incluso mientras la IA piensa otra forma), no lo sigue.
+let ordenesEnCurso = 0;
+// Acciones que no son "trabajo": con ellas no cambia de modo.
+const SIN_TRABAJO = new Set(['SEGUIR', 'QUIETO', 'RECORDAR', 'EQUIPAR', 'GUARDAR_LUGAR', 'MONTAR', 'BAJAR']);
+
 async function cumplirOrden(orden, acciones) {
+  // Un encargo de trabajo: lo hace y se queda donde termina (no vuelve corriendo detrás del jugador).
+  // Solo vuelve a seguirlo si el plan lo dice o si se lo pide ("sígueme", "ven").
+  const vuelveConElJugador = acciones.some(([tipo, dato]) => tipo === 'SEGUIR' || (tipo === 'IR_A' && normalizar(dato || '') === 'jugador'));
+  if (!vuelveConElJugador && acciones.some(([tipo]) => !SIN_TRABAJO.has(tipo)) && modo !== 'QUIETO') {
+    cambiarModo('QUIETO');
+    console.log('[Modo] Encargo de trabajo: al terminar se queda allí (dile "sígueme" para que vuelva contigo).');
+  }
+  ordenesEnCurso++;
+  try {
+    await cumplirRondas(orden, acciones);
+  } finally {
+    ordenesEnCurso--;
+  }
+}
+
+async function cumplirRondas(orden, acciones) {
   for (let ronda = 0; ronda <= REINTENTOS_IA && acciones.length > 0; ronda++) {
     const logrado = [];
     informeOrden = logrado;
@@ -4521,7 +4543,7 @@ function iniciarInstintos() {
     await instintoCombate();
     if (!botListo) return;
     actualizarEmocion();
-    if (modo === 'SEGUIR' && !tarea && !enCombate) seguirJugador();
+    if (modo === 'SEGUIR' && !tarea && !ordenesEnCurso && !enCombate) seguirJugador();
   });
   cadaCierto(5_000, instintoIniciativa);
   cadaCierto(5_000, instintoObservar);

@@ -193,7 +193,7 @@ No usa la tarjeta gráfica. Si alguna vez va justa, Whisper puede ir en la RTX c
 | "Planta un árbol y échale polvo de hueso" | Planta un brote con sitio para crecer y le echa polvo de hueso (lo fabrica con huesos si tiene). Si no lleva brotes, los saca de las hojas |
 | "Sígueme" / "Quédate quieta" | Cambia de modo |
 
-Una orden nueva con acciones cancela la anterior. Puedes conversar mientras trabaja.
+Una orden nueva con acciones cancela la anterior. Puedes conversar mientras trabaja. Cuando le das un encargo de trabajo (picar, talar, sembrar, cazar…) lo termina y **se queda allí**, aunque te vayas: no te sigue sola. Dile «sígueme» o «ven» para que vuelva contigo.
 
 **Sola:** nada, come con hambre menor de 15, se pone armadura, pelea con monstruos que ve cerca y, tras unos 60 s de silencio, comenta algo. Si tiene hambre y no lleva comida, sale a buscarla. Si te acuestas de noche, se acuesta también en una cama libre: en LAN la noche solo pasa si duermen todos. Si muere, vuelve a por sus cosas antes de que desaparezcan. Si se atasca, salta, pica lo que le estorba o escala. Con escudo levanta la guardia cuando un creeper se enciende o un esqueleto le apunta. Con un cubo de agua se salva de las caídas echando agua justo antes del suelo, y luego la recoge. Herida, come aunque no tenga mucha hambre; en el agua nada como un jugador (bajo la superficie, con sprint), sube si le falta aire y vuelve a la orilla o al último sitio donde pisó tierra. Recuerda dónde están sus mesas y hornos y vuelve a ellos en vez de fabricar otros.
 
