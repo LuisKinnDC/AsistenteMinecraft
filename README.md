@@ -121,6 +121,8 @@ En **Identidad y memoria → Personalidad** eliges cómo habla y reacciona. Siem
 
 Puedes **marcar varias** (o todas con el botón *Todas*): las mezcla según el momento, en una misma frase o alternándolas. *Natural* va sola: si eliges otra, se desmarca.
 
+En **Forma de hablar** eliges su jerga: Perú (causa, pata, al toque, pucha…), México, Argentina, Colombia, Chile, España o latino neutro. Para que también *suene* de ahí, elige arriba una voz de ese país (por ejemplo, *Camila · Perú*).
+
 La **intensidad** (1-10) decide cuánto se nota. Se aplica al momento, también en pleno directo. Aunque esté en 10 nunca insulta de verdad (físico, origen, género…) ni dice groserías fuertes, para que TikTok no penalice el directo.
 
 Además **reacciona a lo que pasa** con su personalidad: cuando mueres (y de qué), cuando consigues un logro, cuando te golpean, cuando muere ella, cuando le pegas tú, cuando ve un monstruo y cuando llega un regalo.
@@ -186,6 +188,9 @@ No usa la tarjeta gráfica. Si alguna vez va justa, Whisper puede ir en la RTX c
 | "Súbete al barco" / "Bájate" | Sube a tu barco (o vagoneta, caballo…) y se baja cuando tú te bajas |
 | "Siembra trigo" / "Siembra zanahorias" | Se hace una azada si no tiene, ara la tierra junto al agua y siembra (si no lleva semillas de trigo, las saca del cofre o de la hierba) |
 | "Cosecha el trigo" | Recoge todo lo maduro de alrededor y lo vuelve a sembrar |
+| "Pega a ese chanchito, quiero chuleta" / "Mata 2 vacas" | Caza esa criatura (no las crías) y recoge lo que suelte. No ataca a jugadores, aldeanos, gólems ni mascotas |
+| "Busca diamantes en los cofres" | Revisa todos los cofres y barriles cercanos hasta encontrarlo (entiende nombres aproximados) |
+| "Planta un árbol y échale polvo de hueso" | Planta un brote con sitio para crecer y le echa polvo de hueso (lo fabrica con huesos si tiene). Si no lleva brotes, los saca de las hojas |
 | "Sígueme" / "Quédate quieta" | Cambia de modo |
 
 Una orden nueva con acciones cancela la anterior. Puedes conversar mientras trabaja.
@@ -226,7 +231,7 @@ Groq va primero porque es el único que responde siempre y rápido. Medido el 9 
 
 Ante un `429`, el proveedor queda en pausa el tiempo que indique la API y se usa el siguiente. Para ahorrar, los regalos y la mitad de los comentarios espontáneos usan frases locales.
 
-Para un directo de 4 h, la conversación y TikTok usan `gpt-oss-20b` y las acciones `gpt-oss-120b`, cada uno con 1000 peticiones/día y 8000 tokens/min en el plan gratuito de Groq. Si el chat escribe `!ia` sin parar se puede llegar al límite por minuto; entonces responde Gemini (más lento) hasta que se recupera. Si te pasa a menudo, sube `COOLDOWN_S` en `tiktok_luna.py` a 20 o 30. Tus límites reales están en https://console.groq.com/settings/limits.
+Para un directo de 4 h, la conversación contigo y las acciones usan `gpt-oss-120b` (la conversación empieza por la clave 2 y las acciones por la 1, para no quitarse cuota), TikTok usa Qwen y los comentarios espontáneos `gpt-oss-20b`, cada uno con 1000 peticiones/día y 8000 tokens/min en el plan gratuito de Groq. Si el chat escribe `!ia` sin parar se puede llegar al límite por minuto; entonces responde Gemini (más lento) hasta que se recupera. Si te pasa a menudo, sube `COOLDOWN_S` en `tiktok_luna.py` a 20 o 30. Tus límites reales están en https://console.groq.com/settings/limits.
 
 ## 6. Protocolo WebSocket (puerto 8080)
 

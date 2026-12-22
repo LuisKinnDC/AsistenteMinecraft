@@ -601,6 +601,10 @@ def personalidades():
     ]
 
 
+ACENTOS = {"peru": "Perú", "mexico": "México", "argentina": "Argentina", "colombia": "Colombia", "chile": "Chile",
+           "espana": "España", "neutro": "Latino neutro"}
+
+
 def nivel_intensidad(n):
     return "suave" if n <= 3 else "marcada" if n <= 7 else "sin filtro (sin groserías fuertes)"
 
@@ -1435,6 +1439,16 @@ class Panel:
         Deslizador(p, self.v_intensidad, al_mover=self.pintar_personalidad, al_soltar=self.aplicar_personalidad).pack(fill="x", pady=(px(4), 0))
         self.etiqueta(p, "1 = apenas se nota · 10 = exagerada y sin filtro (nunca insulta de verdad ni dice groserías fuertes).",
                       "cuerpo_sm", C.contorno).pack(anchor="w", pady=(px(4), 0))
+        fila_a = tk.Frame(p, bg=C.tarjeta)
+        fila_a.pack(fill="x", pady=(px(14), 0))
+        textos_a = tk.Frame(fila_a, bg=C.tarjeta)
+        textos_a.pack(side="left", fill="x", expand=True)
+        self.etiqueta(textos_a, "Forma de hablar", "cuerpo_sm", C.texto).pack(anchor="w")
+        self.etiqueta(textos_a, "Su jerga y expresiones. Para que también suene de ahí, elige una voz de ese país arriba.",
+                      color=C.contorno).pack(anchor="w")
+        acento = leer_env().get("ASISTENTE_ACENTO", "neutro")
+        self.v_acento = tk.StringVar(value=ACENTOS.get(acento, ACENTOS["neutro"]))
+        self.selector(fila_a, self.v_acento, list(ACENTOS.values()), ancho=18, al_elegir=self.aplicar_acento).pack(side="right")
         self.pintar_personalidad()
 
         # Lo que ha aprendido
@@ -1505,6 +1519,15 @@ class Panel:
             self.sistema(f"Personalidad: {nombres} (intensidad {n}/10). Ya habla así.")
         else:
             self.sistema(f"Personalidad: {nombres} (intensidad {n}/10). Se usará al iniciar.")
+
+    def aplicar_acento(self):
+        clave = next((k for k, v in ACENTOS.items() if v == self.v_acento.get()), "neutro")
+        guardar_env({"ASISTENTE_ACENTO": clave})
+        if self.componentes["cerebro"].vivo:
+            self.enviar_ws(f"ACENTO:{clave}")
+            self.sistema(f"Forma de hablar: {self.v_acento.get()}. Ya habla así.")
+        else:
+            self.sistema(f"Forma de hablar: {self.v_acento.get()}. Se usará al iniciar.")
 
     def poner_voces(self, guardada=""):
         opciones = [texto for _, texto in VOCES[self.v_genero.get()]]

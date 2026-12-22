@@ -422,6 +422,10 @@ function cambiarModo(nuevo) {
 function limpiarTexto(texto) {
   return String(texto)
     .replace(/\[ACCION:[^\]]*\]?/gi, '')
+    // Emojis: la voz los lee raro y en el chat del juego no se ven.
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, '')
+    // "¡Claro!", "Con gusto", "Por supuesto" al empezar suenan a asistente: se cambian por el "sí" de su país.
+    .replace(/^(\s*¡?\s*)(claro que s[ií]|claro|con gusto|por supuesto|desde luego)(?=[\s,!.?]|$)/i, (_m, antes) => antes + afirmacion())
     // Etiquetas internas que la IA a veces copia ("[EVENTO: INFORMAR: ubicación]", "[SITUACIÓN]"...): nunca se leen.
     .replace(/\[\s*[A-ZÁÉÍÓÚÑ_]{3,}[A-ZÁÉÍÓÚÑ_ ]*(?::[^\]]*)?\]?/g, '')
     .replace(/[*`#]/g, '')
@@ -430,6 +434,12 @@ function limpiarTexto(texto) {
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^[/\s]+/, '');
+}
+
+/** Cómo se dice "sí, vale" en su forma de hablar. */
+function afirmacion() {
+  const forma = typeof acento === 'string' ? acento : 'neutro';
+  return { peru: 'Ya', chile: 'Ya', mexico: 'Órale', argentina: 'Dale', colombia: 'De una', espana: 'Vale' }[forma] || 'Dale';
 }
 
 let hablandoHasta = 0; // hasta cuándo se calcula que sigue hablando
@@ -452,7 +462,9 @@ function sinPreguntaFinal(texto) {
   const etiquetas = (texto.match(/\[ACCION:[^\]]*\]/gi) || []).join(' ');
   const frases = texto.replace(/\[ACCION:[^\]]*\]/gi, '').trim().match(/[^.!?¡¿]*[¡¿]?[^.!?]*[.!?]+|\S[^.!?]*$/g) || [];
   if (frases.length < 2 || !/\?\s*$/.test(frases.at(-1))) return texto;
-  return `${frases.slice(0, -1).join('').trim()} ${etiquetas}`.trim();
+  const resto = frases.slice(0, -1).join('').trim();
+  if (/\?\s*$/.test(resto)) return texto; // lo que queda también es pregunta: mejor dejarlo entero
+  return `${resto} ${etiquetas}`.trim();
 }
 
 // Los servidores expulsan por spam si se escriben muchos mensajes seguidos: se envían de uno en uno.
@@ -497,9 +509,18 @@ function enviarChat(texto) {
   })();
 }
 
-function decir(texto, { recordar = false } = {}) {
+// Mientras se cumple una orden, los "¡Listo!" de cada paso no se dicen tal cual (suenan a robot): se juntan y,
+// al terminar, la IA los cuenta en una frase con su personalidad (ver narrarResultado).
+let informeOrden = null;
+
+function decir(texto, { recordar = false, resultado = false } = {}) {
   const limpio = limpiarTexto(texto);
   if (!limpio) return;
+  if (resultado && informeOrden) {
+    informeOrden.push(limpio);
+    ecoTarea?.push(limpio);
+    return;
+  }
   respuestasSinPregunta = /\?/.test(limpio) ? 0 : respuestasSinPregunta + 1;
   ecoTarea?.push(limpio);
   ultimaActividad = Date.now();
@@ -584,6 +605,9 @@ async function manejarMensaje(ws, msg) {
   } else if (msg === 'RECARGAR_IDENTIDAD') {
     cargarIdentidad();
     console.log(`[Memoria] Identidad actualizada: ${textoIdentidad()}`);
+  } else if (msg.startsWith('ACENTO:')) {
+    acento = leerAcento(msg.slice(7));
+    console.log(`[Personalidad] Forma de hablar: ${acento}`);
   } else if (msg.startsWith('PERSONALIDAD:')) {
     const [, modo, intensidad] = msg.split(':');
     cambiarPersonalidad(modo, intensidad); // en vivo, sin reiniciar
@@ -853,6 +877,23 @@ const nombresPersonalidad = () => personalidad.modos.map((m) => PERSONALIDADES[m
 const esNatural = () => personalidad.modos.length === 1 && personalidad.modos[0] === 'natural';
 let personalidad = leerPersonalidad(process.env.ASISTENTE_PERSONALIDAD, process.env.ASISTENTE_INTENSIDAD);
 
+// Forma de hablar según el país (se elige en el panel). La jerga va con naturalidad, no en cada frase.
+const ACENTOS = {
+  peru: 'Hablas como un joven gamer de Lima, Perú. Usa jerga peruana con naturalidad (no en cada frase): causa, pata, mano, bacán, ' +
+    'chévere, al toque, asu, asu mare, pucha, qué roche, manyas, chamba, jato, ya fue, habla, piña (mala suerte), palta (vergüenza), ' +
+    'chancho/chanchito, jato, "ya" para decir que sí. NUNCA uses modismos de España (tío, vale, mola, guay, vosotros, pillar, vaya, ' +
+    'joder) ni de México (wey, güey, chido, órale, neta, padre, ahorita).',
+  mexico: 'Hablas como un joven gamer de México: wey, chido, órale, neta, qué onda, ahorita, con naturalidad. Nada de modismos de España.',
+  argentina: 'Hablas como un joven gamer de Argentina, con voseo (vos tenés, mirá, dale): che, boludo (solo amistoso), re, posta, ' +
+    'joya, bardo. Nada de modismos de España ni de México.',
+  colombia: 'Hablas como un joven gamer de Colombia: parce, bacano, qué chimba, de una, llave, con naturalidad. Nada de modismos de España ni de México.',
+  chile: 'Hablas como un joven gamer de Chile: weón (amistoso), cachai, bacán, al tiro, fome, po, con naturalidad. Nada de modismos de España ni de México.',
+  espana: 'Hablas como un joven gamer de España: tío, vale, mola, guay, en plan, con naturalidad.',
+  neutro: 'Hablas un español latino neutro y natural, sin modismos marcados de ningún país (nada de España: tío, vale, mola).'
+};
+const leerAcento = (valor) => (ACENTOS[normalizar(valor || '').replace(/[^a-z]/g, '')] ? normalizar(valor).replace(/[^a-z]/g, '') : 'neutro');
+let acento = leerAcento(process.env.ASISTENTE_ACENTO);
+
 /** Cambia la personalidad en vivo (desde el panel). */
 function cambiarPersonalidad(modo, intensidad) {
   personalidad = leerPersonalidad(modo, intensidad);
@@ -881,14 +922,20 @@ function bloquePersonalidad() {
     'y conectándolo con lo que pasa en Minecraft.\n' +
     '4. CERO FORMALIDADES: prohibido decir "claro", "con gusto", "por supuesto", "como IA" o dar explicaciones largas.\n' +
     '5. REACCIÓN A EVENTOS: si recibes una etiqueta [EVENTO: ...], reacciona de forma espontánea, como si lo acabaras de ver en tu pantalla.\n' +
-    '6. LO INTERNO NO SE DICE: las etiquetas entre corchetes ([EVENTO: ...] y similares) y los datos de TU SITUACIÓN son solo para ti. ' +
+    '6. COHERENCIA: responde a lo que el jugador acaba de decir, con lógica. Tu personalidad es el TONO, no inventes: no menciones ' +
+    'lugares, biomas, objetos, planes ni hechos que no estén en tu situación o en la charla. La intensidad sube el tono, nunca el disparate. ' +
+    'Si te preguntan por qué actúas así, contéstalo con sentido y con tu personalidad.\n' +
+    '7. QUIÉN HACE QUÉ: si el jugador te ordena algo A TI ("ponte", "equípate", "haz TU pico", "tu espada", "cómete"), es para ti: ' +
+    'hazlo tú y no se lo des. Habla de lo que TÚ haces en primera persona; no le ordenes al jugador lo que te pidió a ti.\n' +
+    '8. LO INTERNO NO SE DICE: las etiquetas entre corchetes ([EVENTO: ...] y similares) y los datos de TU SITUACIÓN son solo para ti. ' +
     'Nunca los escribas ni los leas en voz alta, y no recites tu situación como un informe (lugar, bioma, hora, distancia, enemigos): ' +
     'menciona algo de ella solo si te lo preguntan o viene al caso, y dilo con tus palabras en una frase natural.\n' +
     'Tu actitud es humor de personaje: aunque la intensidad sea 10, nunca insultes de verdad por el físico, el origen, el género ' +
     'u otros temas sensibles, ni uses odio, contenido sexual o datos personales. Nada de groserías fuertes (TikTok penaliza el directo): ' +
     'usa jerga gamer en su lugar ("noob", "skill issue", "manco", "GG"). Sin emojis ni markdown.\n' +
     textoPersonalidad +
-    `INTENSIDAD: ${personalidad.intensidad}/10 (a mayor número, más marcada, exagerada y sin filtro es tu actitud).\n` +
+    `INTENSIDAD: ${personalidad.intensidad}/10 (a mayor número, más marcada y exagerada es tu actitud, sin perder la lógica).\n` +
+    `FORMA DE HABLAR: ${ACENTOS[acento]}\n` +
     'No inventes cosas que no aparezcan en tu situación ni digas que hiciste algo que no hiciste. ' +
     'Si te preguntan quién eres, quién te creó, cuándo naciste o para qué existes, responde con los datos de "Quién eres". ' +
     'Usa tus recuerdos con naturalidad cuando vengan al caso. ' +
@@ -1014,9 +1061,14 @@ const sistemaAccion = () =>
   'CRAFTEAR:item:unidades -> fabrica cualquier objeto (ID en inglés: wooden_pickaxe, iron_sword, shield, bed, book, chest, torch, bucket...). Consigue sola TODO lo que falte: madera, piedra, mesa, horno, lingotes, lana, cuero\n' +
   'FUNDIR:resultado:unidades -> usa el horno (iron_ingot, gold_ingot, glass, charcoal, cooked_beef...)\n' +
   'CONSEGUIR:material:cantidad -> trae un material (leather, white_wool, feather, sugar_cane, cobblestone, coal...)\n' +
-  'SACAR_COFRE:item:cantidad -> saca algo del cofre cercano\n' +
+  'SACAR_COFRE:item:cantidad -> busca ese objeto en TODOS los cofres y barriles cercanos y lo saca\n' +
   'GUARDAR_COFRE -> guarda los materiales en el cofre (conserva herramientas y comida)\n' +
-  'DAR:item:cantidad -> entrega ese objeto al jugador (ID en inglés: hay_block, white_bed, iron_sword...); DAR solo -> entrega todo\n' +
+  'DAR:item:cantidad -> entrega ese objeto al jugador (ID en inglés: hay_block, white_bed, iron_sword...); DAR solo -> entrega todo. ' +
+  'Úsalo SOLO si pide que se lo des a él ("dame", "pásame", "para mí"); si dice "tu pico", "tu espada" o "hazte", es para ti: no lo des\n' +
+  'CAZAR:animal:cantidad -> caza o ataca a esa criatura y recoge lo que suelte (pig, cow, sheep, chicken, rabbit, zombie, skeleton, spider...). ' +
+  '"chancho/cerdo/chuleta" = pig, "carne" = cow, "cordero" = sheep\n' +
+  'PLANTAR_ARBOL:tipo:cantidad -> planta brotes (oak_sapling, birch_sapling, spruce_sapling...; vacío = el que lleve)\n' +
+  'ABONAR -> echa polvo de hueso a los brotes y cultivos para que crezcan (lo fabrica con huesos si tiene)\n' +
   'EQUIPAR:item -> se lo pone en la mano (sword, pickaxe, axe, shovel, bow, torch... = el mejor que lleve; o un ID exacto); armadura y escudo van a su sitio\n' +
   'MONTAR:tipo -> sube a un barco, vagoneta o caballo cercano (tipo: boat, minecart, horse; vacío = el del jugador o el más cercano)\n' +
   'BAJAR -> se baja del barco, vagoneta o caballo\n' +
@@ -1035,7 +1087,8 @@ const sistemaAccion = () =>
   'Reglas: respeta la cantidad exacta pedida. Si te pide hacer algo, SIEMPRE incluye las acciones: no basta con decir que lo harás. ' +
   'Que te falten materiales NO es motivo para negarte: CRAFTEAR y CONSEGUIR los consiguen solos (explorando si hace falta). ' +
   'Solo deja "acciones" vacío si solo conversa, o si es algo imposible con estas acciones (construir edificios, ir al Nether); entonces explícalo en "decir". ' +
-  'Si menciona guardar en el cofre usa GUARDAR_COFRE, nunca DAR.\n' +
+  'Si menciona guardar en el cofre usa GUARDAR_COFRE, nunca DAR. ' +
+  '"decir" es lo que dices ANTES de hacerlo: no digas que ya lo hiciste ni inventes resultados (se los contarás al terminar).\n' +
   'Ejemplos (el "decir" de los ejemplos solo muestra el formato: dilo siempre con tu personalidad):\n' +
   '"hazme un pico de hierro" -> {"decir": "¡Voy a por hierro y te lo hago!", "acciones": ["CRAFTEAR:iron_pickaxe:1", "DAR:iron_pickaxe:1"]}\n' +
   '"hazme una cama" -> {"decir": "¡Voy por lana y madera!", "acciones": ["CRAFTEAR:bed:1", "DAR:bed:1"]}\n' +
@@ -1045,6 +1098,11 @@ const sistemaAccion = () =>
   `"equípate la espada" -> {"decir": "¡${g('Lista', 'Listo')} para pelear!", "acciones": ["EQUIPAR:sword"]}\n` +
   '"súbete al barco" -> {"decir": "¡Allá voy!", "acciones": ["MONTAR:boat"]}\n' +
   '"siembra trigo" -> {"decir": "¡A sembrar!", "acciones": ["SEMBRAR:wheat_seeds"]}\n' +
+  '"pega a ese chanchito, quiero chuleta" -> {"decir": "Ya, voy por él.", "acciones": ["CAZAR:pig:1"]}\n' +
+  '"haz tu pico y tu espada" -> {"decir": "Ya, me los hago.", "acciones": ["CRAFTEAR:wooden_pickaxe:1", "CRAFTEAR:wooden_sword:1", "EQUIPAR:sword"]}\n' +
+  '"ponte la espada en la mano" -> {"decir": "Ya, me la pongo.", "acciones": ["EQUIPAR:sword"]}\n' +
+  '"planta un árbol y échale polvo de hueso" -> {"decir": "Al toque.", "acciones": ["PLANTAR_ARBOL::1", "ABONAR"]}\n' +
+  '"busca diamantes en los cofres" -> {"decir": "Déjame ver.", "acciones": ["SACAR_COFRE:diamond"]}\n' +
   '"cosecha las zanahorias" -> {"decir": "¡Voy a la huerta!", "acciones": ["COSECHAR"]}\n' +
   '"¿qué tal estás?" -> {"decir": "¡Genial, con ganas de aventura!", "acciones": []}';
 
@@ -1081,7 +1139,9 @@ const PALABRAS_ACCION = [
   'equipa\\w*', 'ponte', 'agarra\\w*', 'quita\\w*', 'heno', 'pacas?',
   'sube\\w*', 'subete', 'monta\\w*', 'baja\\w*', 'bajate', 'barcos?', 'botes?', 'balsa', 'vagoneta', 'caballo',
   'siembr\\w*', 'sembr\\w*', 'planta\\w*', 'cosech\\w*', 'cultiv\\w*', 'granja\\w*', 'huerto', 'huerta', 'arar\\w*', 'semillas?',
-  'trigo', 'zanahorias?', 'papas?', 'patatas?', 'remolachas?'
+  'trigo', 'zanahorias?', 'papas?', 'patatas?', 'remolachas?',
+  'mata\\w*', 'ataca\\w*', 'pega\\w*', 'chanch\\w*', 'cerd\\w*', 'vacas?', 'ovejas?', 'gallinas?', 'pollos?', 'conejos?', 'chuletas?',
+  'carne', 'brotes?', 'retonos?', 'abona\\w*', 'huesos?', 'busca\\w*', 'zombis?', 'esqueletos?', 'aranas?'
 ];
 const REGEX_ACCION = new RegExp(`\\b(?:${PALABRAS_ACCION.join('|')})\\b`);
 
@@ -1118,7 +1178,7 @@ async function llamarGroq(modelo, clave, sistema, contenido, { json = false } = 
         { role: 'system', content: sistema },
         { role: 'user', content: contenido }
       ],
-      temperature: 0.8,
+      temperature: json ? 0.6 : 0.8, // las órdenes, más centradas; la charla, más suelta
       max_completion_tokens: 700, // incluye los tokens de razonamiento
       ...razonamientoGroq(modelo),
       ...(json ? { response_format: { type: 'json_object' } } : {})
@@ -1175,7 +1235,9 @@ const PROVEEDORES = {
 const RUTAS = {
   // Cada uso tiene su propio modelo (y cada modelo, su propia cuota por clave): no se roban tokens entre sí.
   // Solo cuando el suyo se agota en las dos claves, se pasa al de otro uso.
-  charla: ['groq', 'groq_2', 'groq120', 'groq120_2', 'qwen', 'qwen_2', 'gemini', 'gemma'], // tu voz y el chat del juego
+  // Tu voz y el chat del juego: el 120b (el 20b se perdía con personalidades fuertes y decía incoherencias).
+  // Empieza por la clave 2 para no gastar la cuota de las acciones, que van por la clave 1.
+  charla: ['groq120_2', 'groq120', 'groq', 'groq_2', 'qwen', 'qwen_2', 'gemini', 'gemma'],
   tiktok: ['qwen', 'qwen_2', 'groq', 'groq_2', 'groq120', 'groq120_2', 'gemini', 'gemma'], // comentarios del directo
   // Comentarios que preguntan cómo funciona Minecraft: Qwen y el 20b inventan datos del juego; el 120b acierta.
   // Son pocos, así que apenas gastan la cuota de acciones.
@@ -1236,6 +1298,10 @@ function planLocal(textoOriginal) {
   const herramienta = /\b(?:equipa\w*|ponte|agarra\w*)\b.*\b(espada|pico|hacha|pala|azada|escudo|arco|ballesta|antorcha)\b/.exec(t);
   if (herramienta) return `¡Vale! [ACCION:EQUIPAR:${herramienta[1]}]`;
   if (/\b(cosech\w*)\b/.test(t)) return '¡A cosechar! [ACCION:COSECHAR]';
+  const presa = /\b(?:caza\w*|mata\w*|ataca\w*|pega\w*)\b.*?\b(chanch\w*|cerd\w*|vacas?|ovejas?|gallinas?|pollos?|conejos?|zombis?|esqueletos?|aranas?)\b/.exec(t);
+  if (presa) return `¡Voy! [ACCION:CAZAR:${presa[1]}:${/\b(\d{1,2})\b/.exec(t)?.[1] || 1}]`;
+  if (/\b(polvo de hueso|abona\w*)\b/.test(t)) return '¡Al toque! [ACCION:ABONAR]';
+  if (/\b(planta\w*|siembr\w*)\b.*\barbol\w*/.test(t)) return '¡Voy a plantar! [ACCION:PLANTAR_ARBOL]';
   if (/\b(siembr\w*|sembr\w*|planta\w*)\b/.test(t)) return '¡A sembrar! [ACCION:SEMBRAR]';
   if (/\b(dame|darme|entrega\w*|pasame)\b/.test(t)) return '¡Toma! [ACCION:DAR]';
   const ir = /\b(?:ve|ir|vete|regresa|vuelve|vamos) a(?:l| la)?\s+(\w+)/.exec(t);
@@ -1944,7 +2010,11 @@ const FUENTES = {
 };
 // Materiales que dan los animales. La lana se esquila si lleva tijeras (la oveja sigue viva).
 const COLORES_LANA = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
-const DE_ANIMALES = { leather: ['cow', 'mooshroom'], feather: ['chicken'], rabbit_hide: ['rabbit'] };
+const DE_ANIMALES = {
+  leather: ['cow', 'mooshroom'], feather: ['chicken'], rabbit_hide: ['rabbit'],
+  porkchop: ['pig'], beef: ['cow', 'mooshroom'], mutton: ['sheep'], chicken: ['chicken'], rabbit: ['rabbit'],
+  string: ['spider', 'cave_spider'], bone: ['skeleton', 'stray'], spider_eye: ['spider']
+};
 const esLana = (n) => /_wool$/.test(n) && COLORES_LANA.includes(n.replace(/_wool$/, ''));
 const viene_de_animal = (n) => Boolean(DE_ANIMALES[n]) || esLana(n);
 
@@ -2223,25 +2293,55 @@ async function conVentana(abrir, fn) {
 }
 
 /** Saca hasta `cantidad` ítems que cumplan el filtro del cofre más cercano. Devuelve cuántos. */
-async function sacarDelCofre(filtro, cantidad, t) {
-  const cofre = buscarCofre();
-  if (!cofre || cantidad <= 0) return 0;
-  await irHasta(cerca(cofre.position, 2), t);
-  const llevo = () => bot.inventory.items().filter(filtro).reduce((n, i) => n + i.count, 0);
-  const antes = llevo();
-  await conVentana(() => bot.openContainer(cofre), async (ventana) => {
-    let total = 0;
-    for (const item of ventana.containerItems().filter(filtro)) {
+/**
+ * Saca hasta `cantidad` objetos que cumplan `filtro`, mirando TODOS los cofres y barriles cercanos (del más cercano al
+ * más lejano) hasta reunirlos. Con `pedido`, si un cofre no tiene el nombre exacto, acepta el más parecido.
+ */
+async function sacarDelCofre(filtro, cantidad, t, pedido = '') {
+  if (cantidad <= 0) return 0;
+  const yo = bot.entity.position;
+  const cofres = bot.findBlocks({ matching: idsDeBloques('chest', 'trapped_chest', 'barrel'), maxDistance: 32, count: 30 })
+    .sort((a, b) => a.distanceTo(yo) - b.distanceTo(yo));
+  const llevo = (f) => bot.inventory.items().filter(f).reduce((n, i) => n + i.count, 0);
+  let sacados = 0;
+  let filtroUsado = filtro;
+  const vistos = new Set();
+  for (const pos of cofres) {
+    if (sacados >= cantidad) break;
+    // Un cofre doble son dos bloques: se abre una sola vez.
+    if ([...vistos].some((v) => v.distanceTo(pos) <= 1)) continue;
+    vistos.add(pos);
+    const cofre = bot.blockAt(pos);
+    if (!cofre) continue;
+    try {
+      await irHasta(cerca(pos, 2), t, { limiteMs: 25_000, intentos: 1 });
+      const antes = llevo(filtroUsado);
+      await conVentana(() => bot.openContainer(cofre), async (ventana) => {
+        let candidatos = ventana.containerItems().filter(filtroUsado);
+        if (candidatos.length === 0 && pedido) {
+          const parecidos = nombreParecido(pedido, [...new Set(ventana.containerItems().map((i) => i.name))]);
+          if (parecidos.length) {
+            filtroUsado = (i) => parecidos.includes(i.name);
+            candidatos = ventana.containerItems().filter(filtroUsado);
+          }
+        }
+        let total = 0;
+        for (const item of candidatos) {
+          verificar(t);
+          const n = Math.min(item.count, cantidad - sacados - total);
+          if (n <= 0) break;
+          await ventana.withdraw(item.type, null, n);
+          total += n;
+        }
+      });
+      await dormir(400);
+      sacados += llevo(filtroUsado) - antes;
+    } catch (err) {
       verificar(t);
-      const n = Math.min(item.count, cantidad - total);
-      if (n <= 0) break;
-      await ventana.withdraw(item.type, null, n);
-      total += n;
+      console.log(`[Cofre] ${pos}: ${err.message}`);
     }
-  });
-  await dormir(500);
-  const sacados = llevo() - antes;
-  if (sacados > 0) registrarAccion(`Sacó ${sacados} objetos del cofre`);
+  }
+  if (sacados > 0) registrarAccion(`Sacó ${sacados} objetos de los cofres`);
   return sacados;
 }
 
@@ -2531,7 +2631,7 @@ async function guardarEnCofre(t) {
   const guardados = antes - total();
   guardarLugar('cofre', cofre.position);
   if (guardados > 0) registrarAccion(`Guardó ${guardados} objetos en el cofre`);
-  if (total() === 0) decir('¡Listo! Todo guardado en el cofre; me quedo con mis herramientas y la comida.');
+  if (total() === 0) decir('Guardé todo en el cofre; me quedé con mis herramientas y la comida.', { resultado: true });
   else decir(lleno ? 'El cofre no acepta más cosas, guardé lo que pude.' : 'No pude guardar todo en el cofre.');
   return total() === 0;
 }
@@ -2580,7 +2680,7 @@ async function darAlJugador(nombre, cantidad, t) {
     await dormir(250);
   }
   registrarAccion(`Entregó ${buscado ? enEspanol(buscado) : 'sus cosas'} al jugador`);
-  decir('¡Toma, es para ti!');
+  decir(`Te di ${buscado ? enEspanol(buscado) : 'mis cosas'}.`, { resultado: true });
   return true;
 }
 
@@ -2638,7 +2738,7 @@ async function equiparPedido(pedido, t, { callada = false } = {}) {
   }
   if (callada) return true;
   registrarAccion(`Se equipó ${enEspanol(item.name)}`);
-  decir(destino === 'hand' ? `Ya tengo ${enEspanol(item.name)} en la mano.` : `Listo, ya llevo ${enEspanol(item.name)}.`);
+  decir(destino === 'hand' ? `Me puse ${enEspanol(item.name)} en la mano.` : `Me puse ${enEspanol(item.name)}.`, { resultado: true });
   return true;
 }
 
@@ -2658,6 +2758,13 @@ const ALIAS_SEMILLAS = {
 };
 const TIERRA_ARABLE = ['dirt', 'grass_block', 'dirt_path'];
 const ESTORBA_ENCIMA = /^(short_grass|grass|fern|dandelion|poppy|.*_tulip|oxeye_daisy|azure_bluet|cornflower|allium)$/;
+
+/** Se acerca a un bloque hasta tenerlo a mano (4 bloques). Vale para bloques sin cuerpo, como brotes y cultivos. */
+async function acercarseA(pos, t) {
+  const ojos = bot.entity.position.offset(0, 1.62, 0);
+  if (ojos.distanceTo(pos.offset(0.5, 0.5, 0.5)) <= 4) return;
+  await irHasta(cerca(pos, 2), t, { limiteMs: 15_000, intentos: 1 });
+}
 
 /** Qué semilla usar: la pedida (en español o inglés) o, si no dice, la que más lleve. */
 function elegirSemilla(pedido) {
@@ -2780,7 +2887,7 @@ async function cosechar(t) {
     const cultivo = bot.blockAt(pos);
     if (!cultivo || MADURO[cultivo.name] === undefined) continue;
     try {
-      await irHasta(new GoalAlcanzar(pos, bot.world), t, { limiteMs: 15_000, intentos: 1 });
+      await acercarseA(pos, t);
       await bot.dig(cultivo, true);
       cosechados++;
       await dormir(250);
@@ -2801,6 +2908,192 @@ async function cosechar(t) {
   await recogerItems(t, 10);
   if (cosechados > 0) registrarAccion(`Cosechó ${cosechados} cultivos y replantó ${replantados}`);
   return { cosechados, replantados };
+}
+
+// ------------------------------------------------------------- Cazar y atacar
+// Nombres en español (y en peruano) de los animales y monstruos que se le pueden pedir.
+const ENTIDAD_ES = {
+  cerdo: 'pig', cerdos: 'pig', cerdito: 'pig', cerditos: 'pig', chancho: 'pig', chanchos: 'pig', chanchito: 'pig', chanchitos: 'pig',
+  puerco: 'pig', puercos: 'pig', vaca: 'cow', vacas: 'cow', toro: 'cow', oveja: 'sheep', ovejas: 'sheep', gallina: 'chicken',
+  gallinas: 'chicken', pollo: 'chicken', pollos: 'chicken', conejo: 'rabbit', conejos: 'rabbit', cabra: 'goat', cabras: 'goat',
+  zombi: 'zombie', zombis: 'zombie', zombie: 'zombie', esqueleto: 'skeleton', esqueletos: 'skeleton', arana: 'spider',
+  aranas: 'spider', bruja: 'witch', calamar: 'squid', champinaca: 'mooshroom', creeper: 'creeper', creepers: 'creeper'
+};
+// Lo que suelta cada animal: "chuleta" -> cerdo, "carne" -> vaca...
+const ENTIDAD_POR_BOTIN = { chuleta: 'pig', chuletas: 'pig', porkchop: 'pig', carne: 'cow', beef: 'cow', cordero: 'sheep',
+  mutton: 'sheep', cuero: 'cow', leather: 'cow', plumas: 'chicken', feather: 'chicken', hilo: 'spider', string: 'spider',
+  huesos: 'skeleton', bone: 'skeleton' };
+const NO_SE_ATACA = new Set(['player', 'villager', 'wandering_trader', 'iron_golem', 'snow_golem', 'cat', 'wolf', 'parrot', 'allay',
+  'horse', 'donkey', 'mule', 'llama', 'trader_llama', 'camel', 'happy_ghast', 'axolotl', 'sniffer', 'armadillo']);
+
+function entidadPedida(pedido) {
+  const limpio = normalizar(pedido || '').replace('minecraft:', '').trim().replace(/\s+/g, '_');
+  if (!limpio) return null;
+  if (bot.registry.entitiesByName[limpio]) return limpio;
+  for (const palabra of limpio.split('_')) {
+    if (ENTIDAD_ES[palabra]) return ENTIDAD_ES[palabra];
+    if (ENTIDAD_POR_BOTIN[palabra]) return ENTIDAD_POR_BOTIN[palabra];
+  }
+  return null;
+}
+
+/** Caza o ataca a `cantidad` de esa criatura (las crías no) y recoge lo que suelten. */
+async function cazarPedido(pedido, cantidad, t) {
+  const tipo = entidadPedida(pedido);
+  if (!tipo) {
+    decir(`No sé qué bicho es "${pedido}".`);
+    return 0;
+  }
+  if (NO_SE_ATACA.has(tipo)) {
+    decir(`A ${enEspanol(tipo)} no le pego, ni de broma.`);
+    return 0;
+  }
+  const intentados = new Set();
+  let cazados = 0;
+  let exploraciones = 0;
+  for (let intento = 0; intento < cantidad * 3 + 4 && cazados < cantidad; intento++) {
+    await esperarCalma(t);
+    const yo = bot.entity.position;
+    const presa = bot.nearestEntity((e) => e.name === tipo && !intentados.has(e.id) && !esCria(e) && e.position.distanceTo(yo) < 48);
+    if (!presa) {
+      if (exploraciones >= 2) break;
+      if (exploraciones === 0) decir(`Por aquí no veo ${enEspanol(tipo)}, voy a buscar.`);
+      exploraciones++;
+      await explorar(t);
+      continue;
+    }
+    intentados.add(presa.id);
+    try {
+      if (await cazar(presa, t)) cazados++;
+    } catch (err) {
+      verificar(t);
+      console.log(`[Cazar] ${tipo}: ${err.message}`);
+    }
+  }
+  await recogerItems(t, 10);
+  if (cazados > 0) registrarAccion(`Cazó ${cazados} de ${enEspanol(tipo)}`);
+  return cazados;
+}
+
+// ---------------------------------------------------------- Árboles y abono
+const BROTES = { roble: 'oak_sapling', abedul: 'birch_sapling', abeto: 'spruce_sapling', pino: 'spruce_sapling', jungla: 'jungle_sapling',
+  selva: 'jungle_sapling', acacia: 'acacia_sapling', oscuro: 'dark_oak_sapling', cerezo: 'cherry_sapling', mangle: 'mangrove_propagule',
+  palido: 'pale_oak_sapling' };
+const SUELO_ARBOL = ['dirt', 'grass_block', 'podzol', 'coarse_dirt', 'rooted_dirt', 'moss_block', 'mud'];
+let ultimosPlantados = []; // dónde plantó los últimos brotes: "échales polvo de hueso" empieza por ahí
+
+function elegirBrote(pedido) {
+  const limpio = normalizar(pedido || '').replace('minecraft:', '').replace(/\s+/g, '_');
+  if (/_(sapling|propagule)$/.test(limpio)) return limpio;
+  for (const [palabra, brote] of Object.entries(BROTES)) if (limpio.includes(palabra)) return brote;
+  return bot.inventory.items().find((i) => /_(sapling|propagule)$/.test(i.name))?.name || 'oak_sapling';
+}
+
+/** Planta brotes con sitio para crecer (6 bloques libres encima y separados entre sí y de otros árboles). */
+async function plantarArboles(pedido, cantidad, t) {
+  let brote = elegirBrote(pedido);
+  if (contar(brote) === 0 && buscarCofre()) await sacarDelCofre((i) => i.name === brote, cantidad, t).catch(() => 0);
+  if (contar(brote) === 0) {
+    // Sin brotes: las hojas los sueltan a veces.
+    const hojas = idsDeBloques(...Object.keys(bot.registry.blocksByName).filter((n) => /_leaves$/.test(n)));
+    decir('No llevo brotes, voy a sacar de las hojas.');
+    for (let i = 0; i < 40 && !bot.inventory.items().some((x) => /_(sapling|propagule)$/.test(x.name)); i++) {
+      await esperarCalma(t);
+      const hoja = bot.findBlock({ matching: hojas, maxDistance: 20 });
+      if (!hoja) break;
+      try {
+        await irHasta(new GoalAlcanzar(hoja.position, bot.world), t, { limiteMs: 12_000, intentos: 1 });
+        await bot.dig(hoja, true);
+      } catch (err) {
+        verificar(t);
+      }
+      if (i % 5 === 4) await recogerItems(t, 8);
+    }
+    await recogerItems(t, 10);
+    brote = elegirBrote('');
+  }
+  if (contar(brote) === 0) {
+    decir('No conseguí ningún brote para plantar.');
+    return 0;
+  }
+  const yo = bot.entity.position;
+  const troncos = bot.findBlocks({ matching: (b) => /_(log|sapling)$/.test(b.name), maxDistance: 12, count: 200 });
+  const elegidos = [];
+  const sitios = bot.findBlocks({ matching: idsDeBloques(...SUELO_ARBOL), maxDistance: 10, count: 400 })
+    .filter((s) => {
+      for (let h = 1; h <= 6; h++) {
+        const b = bot.blockAt(s.offset(0, h, 0));
+        if (!b || !(b.name === 'air' || (h === 1 && ESTORBA_ENCIMA.test(b.name)))) return false;
+      }
+      const pie = yo.floored();
+      const jugador = entidadJugador()?.position.floored();
+      if (Math.abs(s.x - pie.x) < 2 && Math.abs(s.z - pie.z) < 2) return false;
+      if (jugador && Math.abs(s.x - jugador.x) < 2 && Math.abs(s.z - jugador.z) < 2) return false;
+      return !troncos.some((l) => Math.abs(l.x - s.x) < 3 && Math.abs(l.z - s.z) < 3);
+    })
+    .sort((a, b) => a.distanceTo(yo) - b.distanceTo(yo));
+  for (const s of sitios) {
+    if (elegidos.length >= Math.min(cantidad, contar(brote))) break;
+    if (elegidos.some((e) => Math.abs(e.x - s.x) < 3 && Math.abs(e.z - s.z) < 3)) continue;
+    elegidos.push(s);
+  }
+  let plantados = 0;
+  ultimosPlantados = [];
+  for (const suelo of elegidos) {
+    await esperarCalma(t);
+    try {
+      await irHasta(new GoalAlcanzar(suelo, bot.world), t, { limiteMs: 15_000, intentos: 1 });
+      const encima = bot.blockAt(suelo.offset(0, 1, 0));
+      if (encima && ESTORBA_ENCIMA.test(encima.name)) await bot.dig(encima, true);
+      await bot.equip(bot.inventory.items().find((i) => i.name === brote), 'hand');
+      await bot.placeBlock(bot.blockAt(suelo), new Vec3(0, 1, 0)).catch(() => {});
+      await dormir(250);
+      if (bot.blockAt(suelo.offset(0, 1, 0))?.name === brote) {
+        plantados++;
+        ultimosPlantados.push(suelo.offset(0, 1, 0));
+      }
+    } catch (err) {
+      verificar(t);
+      console.log(`[Plantar] ${suelo}: ${err.message}`);
+    }
+  }
+  if (plantados > 0) registrarAccion(`Plantó ${plantados} ${enEspanol(brote)}`);
+  return plantados;
+}
+
+/** Polvo de hueso sobre brotes y cultivos que aún no han crecido (primero lo último que plantó). */
+async function abonar(t) {
+  if (contar('bone_meal') === 0 && buscarCofre()) await sacarDelCofre((i) => i.name === 'bone_meal' || i.name === 'bone', 16, t).catch(() => 0);
+  if (contar('bone_meal') === 0 && contar('bone') > 0) await fabricar('bone_meal', contar('bone') * 3, t).catch(() => false);
+  if (contar('bone_meal') === 0) {
+    decir('No tengo polvo de hueso ni huesos. Los esqueletos sueltan huesos, de noche.');
+    return { usados: 0, crecidos: 0 };
+  }
+  const creciendo = (b) => b && (/_(sapling|propagule)$/.test(b.name) || (MADURO[b.name] !== undefined && Number(b.getProperties().age) < MADURO[b.name]));
+  const objetivos = [...ultimosPlantados.filter((pos) => creciendo(bot.blockAt(pos))),
+    ...bot.findBlocks({ matching: creciendo, useExtraInfo: true, maxDistance: 16, count: 40 })]
+    .filter((pos, i, lista) => lista.findIndex((o) => o.equals(pos)) === i);
+  let usados = 0;
+  let crecidos = 0;
+  for (const pos of objetivos) {
+    if (contar('bone_meal') === 0) break;
+    await esperarCalma(t);
+    try {
+      await acercarseA(pos, t);
+      for (let i = 0; i < 12 && contar('bone_meal') > 0 && creciendo(bot.blockAt(pos)); i++) {
+        await bot.equip(bot.inventory.items().find((x) => x.name === 'bone_meal'), 'hand');
+        await bot.activateBlock(bot.blockAt(pos));
+        usados++;
+        await dormir(300);
+      }
+      if (!creciendo(bot.blockAt(pos))) crecidos++;
+    } catch (err) {
+      verificar(t);
+      console.log(`[Abonar] ${pos}: ${err.message}`);
+    }
+  }
+  if (usados > 0) registrarAccion(`Usó ${usados} de polvo de hueso; crecieron ${crecidos}`);
+  return { usados, crecidos };
 }
 
 // ------------------------------------------------- Barcos, vagonetas y monturas
@@ -2957,23 +3250,39 @@ async function ejecutarAccion([tipo, arg1, arg2], t) {
       }
       const logrados = await picar(bloque, pedidos, t, { parecidos: true, sinExplorar: todo });
       if (logrados === 0) decir(`No pude conseguir ${enEspanol(bloque)} por aquí.`);
-      else if (todo) decir(`¡Listo! Recogí todo lo que había cerca: ${logrados} en total.`);
-      else if (logrados < pedidos) decir(`Solo pude conseguir ${logrados} de ${pedidos} de ${enEspanol(bloque)}.`);
-      else decir(`¡Listo! Ya tengo ${logrados} de ${enEspanol(bloque)}.`);
+      else if (todo) decir(`Recogí todo lo que había cerca: ${logrados} en total.`, { resultado: true });
+      else if (logrados < pedidos) decir(`Solo pude conseguir ${logrados} de ${pedidos} de ${enEspanol(bloque)}.`, { resultado: true });
+      else decir(`Ya tengo ${logrados} de ${enEspanol(bloque)}.`, { resultado: true });
       return logrados > 0;
     }
     case 'EQUIPAR':
       return equiparPedido(arg1, t);
+    case 'CAZAR': {
+      const pedidos = leerCantidad(arg2, 1);
+      const cazados = await cazarPedido(arg1, pedidos, t);
+      if (cazados > 0) decir(`Cacé ${cazados} de ${enEspanol(entidadPedida(arg1))} y recogí lo que soltaron.`, { resultado: true });
+      return cazados > 0;
+    }
+    case 'PLANTAR_ARBOL': {
+      const plantados = await plantarArboles(arg1, leerCantidad(arg2, 1), t);
+      if (plantados > 0) decir(`Planté ${plantados} ${plantados > 1 ? 'árboles' : 'árbol'}.`, { resultado: true });
+      else if (bot.inventory.items().some((i) => /_(sapling|propagule)$/.test(i.name))) decir('No encontré sitio libre para plantar aquí.');
+      return plantados > 0;
+    }
+    case 'ABONAR': {
+      const { usados, crecidos } = await abonar(t);
+      if (usados > 0) decir(`Usé ${usados} de polvo de hueso y ${crecidos ? `crecieron ${crecidos}` : 'todavía no creció'}.`, { resultado: true });
+      return usados > 0;
+    }
     case 'SEMBRAR': {
       const plantados = await sembrar(arg1, arg2 ? leerCantidad(arg2, 16) : undefined, t);
-      if (plantados > 0) decir(`¡Listo! Sembré ${plantados} de ${enEspanol(elegirSemilla(arg1))}.`);
+      if (plantados > 0) decir(`Sembré ${plantados} de ${enEspanol(elegirSemilla(arg1))}.`, { resultado: true });
       return plantados > 0;
     }
     case 'COSECHAR': {
       const { cosechados, replantados } = await cosechar(t);
-      decir(cosechados > 0
-        ? `¡Cosecha lista! Recogí ${cosechados}${replantados ? ` y volví a sembrar ${replantados}` : ''}.`
-        : 'Todavía no hay nada maduro para cosechar.');
+      if (cosechados > 0) decir(`Coseché ${cosechados}${replantados ? ` y volví a sembrar ${replantados}` : ''}.`, { resultado: true });
+      else decir('Todavía no hay nada maduro para cosechar.');
       return cosechados > 0;
     }
     case 'MONTAR':
@@ -2987,7 +3296,8 @@ async function ejecutarAccion([tipo, arg1, arg2], t) {
         if (logrados === 0) break;
         total += logrados;
       }
-      decir(total > 0 ? `¡Árbol va! Saqué ${total} troncos.` : 'No encontré ningún árbol que pueda talar.');
+      if (total > 0) decir(`Talé el árbol y saqué ${total} troncos.`, { resultado: true });
+      else decir('No encontré ningún árbol que pueda talar.');
       return total > 0;
     }
     case 'CRAFTEAR': {
@@ -3021,13 +3331,15 @@ async function ejecutarAccion([tipo, arg1, arg2], t) {
       const crudo = arg1.replace(/^(?:deepslate_)?(\w+)_ore$/, 'raw_$1');
       const producto = HORNO[arg1] ? arg1 : Object.keys(HORNO).find((k) => HORNO[k] === crudo);
       const ok = Boolean(producto) && (await fundir(producto, leerCantidad(arg2, 1), t));
-      decir(ok ? `¡Listo! Ya tengo ${enEspanol(producto)}.` : `No pude terminar con ${enEspanol(producto || arg1)} en el horno.`);
+      if (ok) decir(`Ya tengo ${enEspanol(producto)} del horno.`, { resultado: true });
+      else decir(`No pude terminar con ${enEspanol(producto || arg1)} en el horno.`);
       return ok;
     }
     case 'SACAR_COFRE': {
       const pedido = ALIAS_ITEMS[arg1] || arg1 || '';
-      const sacados = await sacarDelCofre(filtroEntrega(pedido), leerCantidad(arg2, MAX_POR_ORDEN), t);
-      decir(sacados > 0 ? `Saqué ${sacados} de ${enEspanol(pedido || 'cosas')} del cofre.` : 'No encontré eso en ningún cofre cercano.');
+      const sacados = await sacarDelCofre(filtroEntrega(pedido), leerCantidad(arg2, MAX_POR_ORDEN), t, pedido);
+      if (sacados > 0) decir(`Saqué ${sacados} de ${enEspanol(pedido || 'cosas')} de los cofres.`, { resultado: true });
+      else decir('No encontré eso en ningún cofre cercano.');
       return sacados > 0;
     }
     case 'CONSEGUIR': {
@@ -3039,17 +3351,20 @@ async function ejecutarAccion([tipo, arg1, arg2], t) {
       else if (FUENTES[material]) ok = (await picar(FUENTES[material], cantidad, t)) > 0;
       else if (bloquesPedidos(material).length > 0) ok = (await picar(material, cantidad, t)) > 0; // iron_ore, stone, sand...
       else ok = await fabricar(material, cantidad, t);
-      decir(ok ? `¡Listo, tengo ${enEspanol(material)}!` : `No conseguí suficiente ${enEspanol(material)}.`);
+      if (ok) decir(`Ya tengo ${enEspanol(material)}.`, { resultado: true });
+      else decir(`No conseguí suficiente ${enEspanol(material)}.`);
       return ok;
     }
     case 'CUBO_AGUA': {
       const ok = await llenarCubo(t);
-      decir(ok ? '¡Listo, tengo un cubo de agua! Ya puedo saltar desde alto sin miedo.' : 'No conseguí llenar un cubo de agua.');
+      if (ok) decir('Ya tengo un cubo de agua para las caídas.', { resultado: true });
+      else decir('No conseguí llenar un cubo de agua.');
       return ok;
     }
     case 'COMIDA': {
       const ok = await conseguirComida(t);
-      decir(ok ? '¡Ya tengo comida!' : 'No encontré comida por aquí. ¿Me das algo?');
+      if (ok) decir('Ya tengo comida.', { resultado: true });
+      else decir('No encontré comida por aquí.');
       return ok;
     }
     case 'DORMIR':
@@ -3134,7 +3449,15 @@ const REINTENTOS_IA = 2;
 /** Bucle de agente: ejecuta, y si algo falla le cuenta a la IA qué pasó para que busque otra forma. */
 async function cumplirOrden(orden, acciones) {
   for (let ronda = 0; ronda <= REINTENTOS_IA && acciones.length > 0; ronda++) {
-    const res = await ejecutarPlan(acciones);
+    const logrado = [];
+    informeOrden = logrado;
+    let res;
+    try {
+      res = await ejecutarPlan(acciones);
+    } finally {
+      if (informeOrden === logrado) informeOrden = null;
+    }
+    if (res.ok && logrado.length) narrarResultado(orden, logrado);
     if (res.ok || res.cancelada || !botListo) return;
     const informe = res.pasos
       .map((p) => `${p.ok ? 'OK' : 'FALLÓ'} ${p.accion}${p.dijo.length ? ` (dijiste: ${p.dijo.join(' / ')})` : ''}`)
@@ -3148,7 +3471,8 @@ async function cumplirOrden(orden, acciones) {
         `TU SITUACIÓN\n${describirSituacion(true)}\n\nEl jugador te pidió: "${orden}"\n` +
           `Intentaste esto y no salió:\n${informe}\n\n` +
           'Piensa otra forma de conseguirlo (por ejemplo, conseguir antes lo que faltó, explorar o usar otro material) y pon las acciones. ' +
-          'Si de verdad no se puede ahora, explícaselo al jugador en "decir" y deja "acciones" vacío.',
+          'Si de verdad no se puede ahora, explícaselo al jugador en "decir" y deja "acciones" vacío. ' +
+          'En "decir" cuenta lo que vas a intentar ahora: nunca digas que ya lo lograste.',
         { json: true }
       )
     );
@@ -3158,6 +3482,18 @@ async function cumplirOrden(orden, acciones) {
     acciones = plan.acciones.filter(([tipo]) => tipo !== 'RECORDAR');
     for (const [, dato] of plan.acciones.filter(([tipo]) => tipo === 'RECORDAR')) recordarHecho(dato || '');
   }
+}
+
+/** Cuenta cómo le fue con una frase de su personalidad (sin inventar). Si no hay IA, lo dice tal cual. */
+function narrarResultado(orden, informe) {
+  const hechos = informe.join(' ');
+  enCola(async () => {
+    const contenido =
+      `TU SITUACIÓN\n${describirSituacion(false)}\n\nEl jugador te pidió: "${orden}". Ya terminaste. Lo que pasó de verdad: ${hechos}\n` +
+      'Cuéntaselo en UNA frase corta, con tu personalidad y tu forma de hablar. Usa solo esos datos, no inventes nada.';
+    const respuesta = await consultarIA('iniciativa', sistemaCharla(), contenido);
+    decir(sinPreguntaFinal(respuesta || '') || hechos, { recordar: true });
+  }).catch(() => decir(hechos));
 }
 
 function extraerAcciones(texto) {
