@@ -5,7 +5,9 @@ Junta en %LOCALAPPDATA%\LunaAI-build\LunaAI todo lo necesario para que funcione 
   - Node.js y Python portátiles (runtime/), con las librerías de Python ya instaladas.
 NO incluye tus datos: .env (claves), memoria, sesión de Microsoft ni tu skin.
 
-Uso:  py -3.13 crear_instalador.py        (necesita Inno Setup 6 o 7 para el Setup.exe final)
+Uso:  py -3.13 crear_instalador.py        (necesita NSIS 3 para el Setup.exe final: winget install NSIS.NSIS)
+
+NSIS tiene licencia zlib: libre también para uso comercial, sin pagar ni poner avisos en el instalador.
 """
 import hashlib
 import os
@@ -22,7 +24,7 @@ RAIZ = Path(__file__).resolve().parent
 TRABAJO = Path(os.environ.get("LOCALAPPDATA", RAIZ)) / "LunaAI-build"
 DIST = TRABAJO / "LunaAI"
 CACHE = TRABAJO / "descargas"
-VERSION_APP = "1.0.0"
+VERSION_APP = "1.1.0"
 NODE_VERSION = "v24.22.1"
 PY = sys.version_info  # el Python embebido debe ser exactamente esta versión (las librerías se copian de aquí)
 PY_VERSION = f"{PY.major}.{PY.minor}.{PY.micro}"
@@ -144,20 +146,24 @@ def python():
 
 
 # ------------------------------------------------------------------ 5. instalador
-def inno():
-    paso("Instalador (Inno Setup)")
-    candidatos = [base / f"Inno Setup {v}" / "ISCC.exe" for v in (7, 6)
-                  for base in (Path(os.environ.get("LOCALAPPDATA", "")) / "Programs", Path(r"C:\Program Files"),
-                               Path(r"C:\Program Files (x86)"))]
-    iscc = next((c for c in candidatos if c.exists()), None) or shutil.which("iscc")
-    if not iscc:
-        print(f"  No encuentro Inno Setup (6 o 7): la carpeta {DIST} ya funciona; instálalo para crear el Setup.exe.")
+def nsis():
+    paso("Instalador (NSIS)")
+    candidatos = [Path(base) / "NSIS" / "makensis.exe" for base in (r"C:\Program Files (x86)", r"C:\Program Files")]
+    makensis = next((str(c) for c in candidatos if c.exists()), None) or shutil.which("makensis")
+    if not makensis:
+        print(f"  No encuentro NSIS: la carpeta {DIST} ya funciona; instálalo (winget install NSIS.NSIS) para crear el Setup.exe.")
         return
-    iss = TRABAJO / "LunaAI.iss"
-    iss.write_text(ISS.format(version=VERSION_APP, dist=DIST, salida=TRABAJO, icono=RAIZ / "recursos" / "luna.ico"),
-                   encoding="utf-8-sig")
-    subprocess.run([str(iscc), "/Q", str(iss)], check=True)
     setup = TRABAJO / f"LunaAI-Setup-{VERSION_APP}.exe"
+    tam_kb = sum(f.stat().st_size for f in DIST.rglob("*") if f.is_file()) // 1024
+    script = TRABAJO / "LunaAI.nsi"
+    datos = {"@VERSION@": VERSION_APP, "@DIST@": str(DIST), "@SALIDA@": str(setup), "@ICONO@": str(RAIZ / "recursos" / "luna.ico"),
+             "@TAMKB@": str(tam_kb)}
+    texto = NSI
+    for clave, valor in datos.items():
+        texto = texto.replace(clave, valor)
+    script.write_text(texto, encoding="utf-8-sig")
+    print("  comprimiendo (tarda unos minutos)…")
+    subprocess.run([makensis, "/V2", "/INPUTCHARSET", "UTF8", str(script)], check=True)
     print(f"  Listo: {setup} ({setup.stat().st_size / 2**20:.0f} MB)")
 
 
@@ -178,44 +184,86 @@ Versiones: Minecraft Java 1.13 o superior (probado hasta la 26.1).
 Tus claves y la memoria de tu asistente se guardan solo en tu PC (carpeta de instalación).
 """
 
-ISS = r"""
-[Setup]
-AppName=Luna AI
-AppVersion={version}
-AppPublisher=Luna AI
-DefaultDirName={{localappdata}}\Programs\Luna AI
-DefaultGroupName=Luna AI
-PrivilegesRequired=lowest
-OutputDir={salida}
-OutputBaseFilename=LunaAI-Setup-{version}
-SetupIconFile={icono}
-UninstallDisplayIcon={{app}}\Luna AI.exe
-Compression=lzma2/ultra64
-SolidCompression=yes
-WizardStyle=modern
-DisableProgramGroupPage=yes
-ArchitecturesInstallIn64BitMode=x64compatible
-ArchitecturesAllowed=x64compatible
+NSI = r"""
+; Instalador de Luna AI (NSIS 3). Lo genera crear_instalador.py: no editar a mano.
+Unicode true
+SetCompressor /SOLID lzma
+!include "MUI2.nsh"
+!include "FileFunc.nsh"
 
-[Languages]
-Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
+!define APP "Luna AI"
+!define VERSION "@VERSION@"
+!define CLAVE_DESINSTALAR "Software\Microsoft\Windows\CurrentVersion\Uninstall\LunaAI"
 
-[Tasks]
-Name: "escritorio"; Description: "Crear un acceso directo en el escritorio"; GroupDescription: "Accesos directos:"
+Name "${APP}"
+OutFile "@SALIDA@"
+; Por usuario y sin pedir administrador (como antes con Inno).
+InstallDir "$LOCALAPPDATA\Programs\Luna AI"
+InstallDirRegKey HKCU "Software\LunaAI" "Carpeta"
+RequestExecutionLevel user
+ManifestDPIAware true
+BrandingText "${APP} ${VERSION}"
 
-[Files]
-Source: "{dist}\*"; DestDir: "{{app}}"; Flags: recursesubdirs createallsubdirs ignoreversion
+VIProductVersion "@VERSION@.0"
+VIAddVersionKey /LANG=1034 "ProductName" "${APP}"
+VIAddVersionKey /LANG=1034 "FileDescription" "Instalador de ${APP}"
+VIAddVersionKey /LANG=1034 "FileVersion" "${VERSION}"
+VIAddVersionKey /LANG=1034 "ProductVersion" "${VERSION}"
+VIAddVersionKey /LANG=1034 "CompanyName" "${APP}"
+VIAddVersionKey /LANG=1034 "LegalCopyright" "${APP}"
 
-[Icons]
-Name: "{{group}}\Luna AI"; Filename: "{{app}}\Luna AI.exe"
-Name: "{{autodesktop}}\Luna AI"; Filename: "{{app}}\Luna AI.exe"; Tasks: escritorio
+!define MUI_ICON "@ICONO@"
+!define MUI_UNICON "@ICONO@"
+!define MUI_ABORTWARNING
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Luna AI.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Abrir ${APP}"
+; La casilla extra de la última página se usa para el acceso directo del escritorio.
+!define MUI_FINISHPAGE_SHOWREADME ""
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Crear un acceso directo en el escritorio"
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION AccesoEscritorio
 
-[Run]
-Filename: "{{app}}\Luna AI.exe"; Description: "Abrir Luna AI"; Flags: nowait postinstall skipifsilent
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "Spanish"
 
-[UninstallDelete]
-; Al desinstalar se borra también lo creado al usarlo (claves, memoria, sesión de Microsoft): no deja datos personales.
-Type: filesandordirs; Name: "{{app}}"
+Function AccesoEscritorio
+  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\Luna AI.exe"
+FunctionEnd
+
+Section "Luna AI" SecPrincipal
+  SectionIn RO
+  SetOutPath "$INSTDIR"
+  SetOverwrite on
+  File /r "@DIST@\*.*"
+  WriteUninstaller "$INSTDIR\Desinstalar.exe"
+  CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\Luna AI.exe"
+  WriteRegStr HKCU "Software\LunaAI" "Carpeta" "$INSTDIR"
+  ; Aparece en Configuración > Aplicaciones para desinstalarlo.
+  WriteRegStr HKCU "${CLAVE_DESINSTALAR}" "DisplayName" "${APP}"
+  WriteRegStr HKCU "${CLAVE_DESINSTALAR}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${CLAVE_DESINSTALAR}" "Publisher" "${APP}"
+  WriteRegStr HKCU "${CLAVE_DESINSTALAR}" "DisplayIcon" "$INSTDIR\Luna AI.exe"
+  WriteRegStr HKCU "${CLAVE_DESINSTALAR}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${CLAVE_DESINSTALAR}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
+  WriteRegDWORD HKCU "${CLAVE_DESINSTALAR}" "NoModify" 1
+  WriteRegDWORD HKCU "${CLAVE_DESINSTALAR}" "NoRepair" 1
+  WriteRegDWORD HKCU "${CLAVE_DESINSTALAR}" "EstimatedSize" @TAMKB@
+SectionEnd
+
+Section "Uninstall"
+  Delete "$DESKTOP\${APP}.lnk"
+  Delete "$SMPROGRAMS\${APP}.lnk"
+  DeleteRegKey HKCU "${CLAVE_DESINSTALAR}"
+  DeleteRegKey HKCU "Software\LunaAI"
+  ; Se borra también lo creado al usarlo (claves, memoria, sesión de Microsoft): no deja datos personales.
+  ; Solo si la carpeta es de verdad la de Luna, para no borrar nada más si se eligió otra.
+  IfFileExists "$INSTDIR\Luna AI.exe" 0 +2
+    RMDir /r "$INSTDIR"
+SectionEnd
 """
 
 
@@ -228,6 +276,6 @@ if __name__ == "__main__":
     archivos()
     node()
     python()
-    inno()
+    nsis()
     tam = sum(f.stat().st_size for f in DIST.rglob("*") if f.is_file())
     print(f"\nCarpeta lista: {DIST} ({tam / 2**20:.0f} MB sin comprimir)")

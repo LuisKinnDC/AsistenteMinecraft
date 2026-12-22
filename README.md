@@ -290,7 +290,7 @@ Mantén Minecraft en **26.1**: algunos mods (como Sodium 0.9 o Iris 1.11) exigen
 
 ## 10. Compartir con otras personas (instalador)
 
-`py -3.13 crear_instalador.py` crea `%LOCALAPPDATA%\LunaAI-build\LunaAI-Setup-1.0.0.exe` (necesita [Inno Setup](https://jrsoftware.org/isdl.php) 6 o 7). El instalador:
+`py -3.13 crear_instalador.py` crea `%LOCALAPPDATA%\LunaAI-build\LunaAI-Setup-1.1.0.exe` (necesita [NSIS](https://nsis.sourceforge.io) 3: `winget install NSIS.NSIS`; licencia zlib, libre también para uso comercial). El instalador:
 
 - Lleva todo dentro: el panel, `bot.js` y sus librerías, la voz, el orbe y TikTok, **Node.js y Python portátiles** con sus librerías. Quien lo instale no necesita instalar nada más.
 - **No lleva tus datos**: ni `.env` (tus claves), ni la memoria, ni la sesión de Microsoft, ni tu skin.
