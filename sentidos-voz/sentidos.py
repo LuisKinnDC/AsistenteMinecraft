@@ -1,0 +1,243 @@
+"""Luna AI - Oído (faster-whisper, Push-to-Talk) y voz (edge-tts + pygame).
+
+Mantén presionada la tecla V (o el botón BOOT del ESP-32S) para hablar.
+Si el asistente está hablando, presionar V lo interrumpe.
+"""
+
+import asyncio
+import os
+import re
+import sys
+import tempfile
+import threading
+import time
+from collections import deque
+
+os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
+
+import edge_tts
+import keyboard
+import numpy as np
+import pygame
+import sounddevice as sd
+import websockets
+from faster_whisper import WhisperModel
+
+# ---------------------------------------------------------------- Configuración
+URI_BOT = os.environ.get("LUNA_WS", "ws://localhost:8080")
+TECLA_HABLAR = "v"
+# Nombre, género y voz del asistente: se eligen en el panel.
+NOMBRE = os.environ.get("ASISTENTE_NOMBRE", "").strip() or "Luna"
+ES_CHICO = os.environ.get("ASISTENTE_GENERO", "").lower() == "chico"
+VOZ = os.environ.get("ASISTENTE_VOZ", "").strip() or ("es-MX-JorgeNeural" if ES_CHICO else "es-MX-DaliaNeural")
+# La voz de Luna (Dalia) va un poco más aguda; las demás, con su tono natural salvo que se pida otro.
+TONO = os.environ.get("ASISTENTE_TONO", "").strip() or ("+18Hz" if VOZ == "es-MX-DaliaNeural" else "+0Hz")
+VELOCIDAD = "+5%"
+MODELO_WHISPER = "small"
+DISPOSITIVO_WHISPER = "cpu"  # "cuda" si tienes las librerías CUDA de NVIDIA
+PRECISION_WHISPER = "int8"  # "float16" con cuda
+
+FRECUENCIA = 16_000
+TAM_BLOQUE = 800  # 50 ms
+DURACION_MIN_S = 0.35  # ignora toques accidentales
+DURACION_MAX_S = 30.0
+MAX_FRASES_EN_COLA = 4
+
+VOCABULARIO = (
+    f"{NOMBRE}, Minecraft, pica troncos, roble, piedra, carbón, hierro, craftea, espada, pico, "
+    f"mesa, cofre, guarda, casa, mina, sígueme, quédate {'quieto' if ES_CHICO else 'quieta'}, dame tus cosas."
+)
+
+
+class Microfono:
+    """Graba solo mientras se pide, con 200 ms previos para no cortar la primera sílaba."""
+
+    def __init__(self):
+        self._candado = threading.Lock()
+        self._previo = deque(maxlen=4)
+        self._bloques = []
+        self._grabando = False
+        self._stream = sd.InputStream(
+            samplerate=FRECUENCIA, channels=1, dtype="float32", blocksize=TAM_BLOQUE, callback=self._recibir
+        )
+
+    def abrir(self):
+        self._stream.start()
+
+    def _recibir(self, datos, _cuadros, _tiempo, _estado):
+        bloque = datos[:, 0].copy()
+        with self._candado:
+            if self._grabando:
+                self._bloques.append(bloque)
+            else:
+                self._previo.append(bloque)
+
+    def empezar(self):
+        with self._candado:
+            self._bloques = list(self._previo)
+            self._previo.clear()
+            self._grabando = True
+
+    def terminar(self):
+        with self._candado:
+            self._grabando = False
+            bloques, self._bloques = self._bloques, []
+        return np.concatenate(bloques) if bloques else np.zeros(0, dtype=np.float32)
+
+
+def limpiar_para_voz(texto):
+    """Quita emojis y símbolos que el sintetizador leería en voz alta."""
+    texto = re.sub(r"[^\w\s.,;:!?¡¿'\"()%+\-]", " ", texto)
+    return re.sub(r"\s+", " ", texto.replace("_", " ")).strip()
+
+
+class Sentidos:
+    def __init__(self):
+        self.ws = None
+        self.boton_esp32 = False
+        self.interrumpir = asyncio.Event()
+        self.frases = deque()
+        self.hay_frases = asyncio.Event()
+        self.grabando = False
+        self.microfono = Microfono()
+        print(f"[Oído] Cargando faster-whisper '{MODELO_WHISPER}'...")
+        self.whisper = WhisperModel(MODELO_WHISPER, device=DISPOSITIVO_WHISPER, compute_type=PRECISION_WHISPER)
+
+    async def enviar(self, mensaje):
+        """Envía si hay conexión; una caída no debe interrumpir la voz ni el micrófono."""
+        if self.ws is None:
+            return
+        try:
+            await self.ws.send(mensaje)
+        except websockets.ConnectionClosed:
+            pass
+
+    # ------------------------------------------------------------------ Conexión
+    async def bucle_conexion(self):
+        while True:
+            try:
+                async with websockets.connect(URI_BOT) as ws:
+                    self.ws = ws
+                    print(f"[Luna] Conectada. Mantén '{TECLA_HABLAR.upper()}' (o BOOT en el ESP-32S) para hablar.")
+                    async for mensaje in ws:
+                        self.recibir(mensaje)
+            except (OSError, websockets.WebSocketException):
+                pass
+            finally:
+                self.ws = None
+                self.boton_esp32 = False
+            print("[Luna] Sin conexión con bot.js, reintentando en 3 s...")
+            await asyncio.sleep(3)
+
+    def recibir(self, mensaje):
+        if mensaje.startswith("DECIR:"):
+            texto = limpiar_para_voz(mensaje[len("DECIR:"):])
+            if not texto:
+                return
+            while len(self.frases) >= MAX_FRASES_EN_COLA:
+                self.frases.popleft()  # mejor perder lo viejo que hablar con retraso
+            self.frases.append(texto)
+            self.hay_frases.set()
+        elif mensaje in ("PTT:1", "PTT:0"):
+            self.boton_esp32 = mensaje.endswith("1")
+
+    # ----------------------------------------------------------------------- Voz
+    async def bucle_voz(self):
+        while True:
+            await self.hay_frases.wait()
+            if not self.frases:
+                self.hay_frases.clear()
+                continue
+            while self.grabando:
+                await asyncio.sleep(0.05)
+            if not self.frases:
+                continue
+            texto = self.frases.popleft()
+            try:
+                await self.hablar(texto)
+            except Exception as error:  # edge-tts depende de internet: se salta la frase y se sigue
+                print(f"[Voz] No pude decir la frase: {error}")
+
+    async def hablar(self, texto):
+        self.interrumpir.clear()
+        descriptor, ruta = tempfile.mkstemp(prefix="luna_", suffix=".mp3")
+        os.close(descriptor)
+        try:
+            voz = edge_tts.Communicate(texto, VOZ, pitch=TONO, rate=VELOCIDAD)
+            await asyncio.wait_for(voz.save(ruta), timeout=15)
+            if self.interrumpir.is_set():
+                return
+            print(f"[Luna] {texto}")
+            pygame.mixer.music.load(ruta)
+            pygame.mixer.music.play()
+            await self.enviar("HABLANDO:1")  # justo al sonar, para que el orbe vaya sincronizado
+            try:
+                while pygame.mixer.music.get_busy() and not self.interrumpir.is_set():
+                    await asyncio.sleep(0.03)
+            finally:
+                pygame.mixer.music.stop()
+                pygame.mixer.music.unload()
+                await self.enviar("HABLANDO:0")
+        finally:
+            os.unlink(ruta)
+
+    # ---------------------------------------------------------------------- Oído
+    def presionado(self):
+        return self.boton_esp32 or keyboard.is_pressed(TECLA_HABLAR)
+
+    async def bucle_oido(self):
+        self.microfono.abrir()
+        while True:
+            if not self.presionado():
+                await asyncio.sleep(0.02)
+                continue
+
+            self.grabando = True
+            self.interrumpir.set()
+            self.frases.clear()
+            self.microfono.empezar()
+            inicio = time.monotonic()
+            await self.enviar("ESCUCHANDO:1")
+            try:
+                while self.presionado() and time.monotonic() - inicio < DURACION_MAX_S:
+                    await asyncio.sleep(0.02)
+            finally:
+                duracion = time.monotonic() - inicio
+                audio = self.microfono.terminar()
+                self.grabando = False
+                await self.enviar("ESCUCHANDO:0")
+
+            if duracion >= DURACION_MIN_S:
+                texto = await asyncio.to_thread(self.transcribir, audio)
+                if len(texto) > 1:
+                    print(f"[Tú] {texto}")
+                    await self.enviar(f"VOZ:{texto}")
+            while duracion >= DURACION_MAX_S and self.presionado():
+                await asyncio.sleep(0.05)  # tecla atascada: espera a que se suelte
+
+    def transcribir(self, audio):
+        segmentos, _ = self.whisper.transcribe(
+            audio,
+            language="es",
+            beam_size=1,
+            vad_filter=True,
+            condition_on_previous_text=False,
+            initial_prompt=VOCABULARIO,
+        )
+        return " ".join(s.text.strip() for s in segmentos).strip()
+
+    async def ejecutar(self):
+        await asyncio.gather(self.bucle_conexion(), self.bucle_voz(), self.bucle_oido())
+
+
+async def main():
+    pygame.mixer.init()
+    await Sentidos().ejecutar()
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="replace")  # los emojis no deben romper la consola
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("\n[Luna] Sentidos apagados.")

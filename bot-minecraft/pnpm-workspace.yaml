@@ -1,0 +1,7 @@
+# node_modules plano (sin enlaces simbólicos): evita problemas con OneDrive
+# y con plugins de mineflayer que no declaran todas sus dependencias.
+nodeLinker: hoisted
+
+# El postinstall de protobufjs solo muestra un aviso de versiones: no hace falta.
+allowBuilds:
+  protobufjs: false

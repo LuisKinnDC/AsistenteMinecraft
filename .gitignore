@@ -1,0 +1,21 @@
+.env
+node_modules/
+__pycache__/
+.venv/
+bot-minecraft/memoria_luna.json*
+sentidos-voz/orb_config.json
+bot-minecraft/memoria_luna.db*
+Luna AI.exe
+build/
+*.spec
+
+# Sesión de la cuenta Microsoft de Luna (tokens)
+bot-minecraft/cuenta_microsoft/
+
+# Instalador generado
+dist/
+
+# Datos privados: WiFi del ESP-32, skin personal y capturas
+BotMinecraft/secretos.h
+recursos/skin_luna.png
+capturasMinecraft/
