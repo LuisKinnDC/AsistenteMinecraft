@@ -2323,7 +2323,9 @@ class Panel:
         respaldo = proveedor.endswith("_2") or proveedor in ("gemini", "gemma")
         self.chip_ia.poner(f"{nombre} · {'respaldo' if respaldo else 'principal'}")
         self.lbl_ia.configure(text=f"IA: {nombre} ({ruta})")
-        self.lbl_req.configure(text=f"{len(self.peticiones)} req/m")
+        quedan = re.search(r"quedan (\d+)/(\d+)", resto)
+        self.lbl_req.configure(text=f"{len(self.peticiones)} req/m" + (f" · quedan {quedan.group(1)}" if quedan else ""),
+                               fg=C.aviso if quedan and int(quedan.group(1)) < 15 else C.tenue)
 
     # ---------------------------------------------------------------- envío
     def enviar_mensaje(self):

@@ -86,7 +86,7 @@ const MODELO_GEMMA = process.env.LUNA_MODELO_GEMMA || 'gemma-4-31b-it';
 // Qwen: tercer modelo de Groq con cuota propia. Respondió en ~0,7 s con el razonamiento desactivado.
 const MODELO_QWEN = process.env.LUNA_MODELO_QWEN || 'qwen/qwen3.8-27b';
 
-const INICIATIVA_MS = 60_000;
+const INICIATIVA_MS = 90_000; // silencio antes de comentar algo por su cuenta
 const RADIO_COMBATE = 8;
 const MAX_POR_ORDEN = 64;
 
@@ -1115,6 +1115,10 @@ async function reaccionarEvento(evento, tipo, { forzar = false } = {}) {
   ultimaReaccion = ahora;
   ultimaActividad = ahora;
   console.log(`[Evento] ${evento}`);
+  if (!cuotaSana('iniciativa')) {
+    decir(frase(tipo), { recordar: true }); // poca cuota: frase de su personalidad, sin IA
+    return;
+  }
   await enCola(async () => {
     const contenido =
       `TU SITUACIÓN\n${botListo ? describirSituacion(false) : '(reapareciendo)'}\n\nCHARLA RECIENTE\n${charlaReciente(4)}\n\n` +
@@ -1243,7 +1247,41 @@ function razonamientoGroq(modelo) {
   return {};
 }
 
-async function llamarGroq(modelo, clave, sistema, contenido, { json = false } = {}) {
+// Cuota de cada carril (modelo + clave) según Groq: peticiones que quedan hoy y cuándo se renuevan.
+// El plan gratis da 100 peticiones al día por modelo y por clave: hay que repartirlas.
+const cuotas = {};
+
+/** "24h0m0s", "14m24s", "7.66s" -> milisegundos. */
+function aMilisegundos(texto) {
+  const m = /(?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?/.exec(String(texto || ''));
+  if (!m) return 0;
+  return ((Number(m[1] || 0) * 60 + Number(m[2] || 0)) * 60 + Number(m[3] || 0)) * 1000;
+}
+
+function anotarCuota(carril, cabeceras) {
+  const restantes = Number(cabeceras.get('x-ratelimit-remaining-requests'));
+  const limite = Number(cabeceras.get('x-ratelimit-limit-requests'));
+  if (!Number.isFinite(restantes) || !carril) return;
+  cuotas[carril] = { restantes, limite, renuevaEn: Date.now() + aMilisegundos(cabeceras.get('x-ratelimit-reset-requests')) };
+}
+
+const cuotaAgotada = (carril) => cuotas[carril]?.restantes === 0 && Date.now() < cuotas[carril].renuevaEn;
+
+/** ¿Queda cuota de sobra en los carriles de esa ruta? Si no, lo opcional (comentarios, resúmenes) va sin IA. */
+function cuotaSana(ruta, minimo = 25) {
+  let conocida = false;
+  let total = 0;
+  for (const carril of RUTAS[ruta]) {
+    if (!PROVEEDORES[carril]?.activo) continue;
+    const c = cuotas[carril];
+    if (!c || Date.now() >= c.renuevaEn) return true; // sin datos todavía (o ya se renovó): se asume que hay
+    conocida = true;
+    total += c.restantes;
+  }
+  return !conocida || total >= minimo;
+}
+
+async function llamarGroq(modelo, clave, sistema, contenido, { json = false, carril = '' } = {}) {
   const res = await fetch(CONFIG.groqUrl, {
     method: 'POST',
     headers: { Authorization: `Bearer ${clave}`, 'Content-Type': 'application/json' },
@@ -1260,6 +1298,7 @@ async function llamarGroq(modelo, clave, sistema, contenido, { json = false } = 
     }),
     signal: AbortSignal.timeout(8_000)
   });
+  anotarCuota(carril, res.headers);
   if (!res.ok) {
     const cuerpo = (await res.text()).slice(0, 200);
     const espera = Number(res.headers.get('retry-after')) * 1000;
@@ -1299,7 +1338,7 @@ const PROVEEDORES = {
     [['groq', MODELO_GROQ], ['groq120', MODELO_GROQ_ACCIONES], ['qwen', MODELO_QWEN]].flatMap(([nombre, modelo]) =>
       [[nombre, CONFIG.groqKey], [`${nombre}_2`, CONFIG.groqKey2]].map(([carril, clave]) => [
         carril,
-        { activo: Boolean(clave), pausaHasta: 0, fallos: 0, llamar: (s, c, o) => llamarGroq(modelo, clave, s, c, o) }
+        { activo: Boolean(clave), pausaHasta: 0, fallos: 0, llamar: (s, c, o) => llamarGroq(modelo, clave, s, c, { ...o, carril }) }
       ])
     )
   ),
@@ -1312,14 +1351,15 @@ const RUTAS = {
   // Solo cuando el suyo se agota en las dos claves, se pasa al de otro uso.
   // Tu voz y el chat del juego: el 120b (el 20b se perdía con personalidades fuertes y decía incoherencias).
   // Empieza por la clave 2 para no gastar la cuota de las acciones, que van por la clave 1.
-  charla: ['groq120_2', 'groq120', 'groq', 'groq_2', 'qwen', 'qwen_2', 'gemini', 'gemma'],
+  // Si el 120b de la clave 2 se agota, sigue con Qwen (otra cuota) antes de tocar el 120b de las acciones.
+  charla: ['groq120_2', 'qwen_2', 'qwen', 'groq120', 'groq_2', 'groq', 'gemini', 'gemma'],
   tiktok: ['qwen', 'qwen_2', 'groq', 'groq_2', 'groq120', 'groq120_2', 'gemini', 'gemma'], // comentarios del directo
   // Comentarios que preguntan cómo funciona Minecraft: Qwen y el 20b inventan datos del juego; el 120b acierta.
   // Son pocos, así que apenas gastan la cuota de acciones.
   tiktok_juego: ['groq120', 'groq120_2', 'qwen', 'qwen_2', 'groq', 'groq_2', 'gemini', 'gemma'],
-  accion: ['groq120', 'groq120_2', 'groq', 'groq_2', 'qwen', 'qwen_2', 'gemini', 'gemma'],
+  accion: ['groq120', 'groq120_2', 'qwen', 'qwen_2', 'groq', 'groq_2', 'gemini', 'gemma'],
   // La iniciativa propia nunca gasta la cuota de acciones: si Groq no está, usa frases locales.
-  iniciativa: ['groq', 'groq_2'] // si se agota, frases locales: nunca gasta la cuota de TikTok ni de acciones
+  iniciativa: ['groq', 'groq_2'] // si se agota (o queda poca), frases locales: nunca gasta la cuota de TikTok ni de acciones
 };
 
 function pausaPorError(err, fallos) {
@@ -1333,18 +1373,28 @@ function pausaPorError(err, fallos) {
 async function consultarIA(ruta, sistema, contenido, opciones = {}) {
   for (const nombre of RUTAS[ruta]) {
     const proveedor = PROVEEDORES[nombre];
-    if (!proveedor.activo || Date.now() < proveedor.pausaHasta) continue;
+    if (!proveedor.activo || Date.now() < proveedor.pausaHasta || cuotaAgotada(nombre)) continue;
     const inicio = Date.now();
     try {
       const texto = (await proveedor.llamar(sistema, contenido, opciones))?.trim();
       if (!texto) throw new ErrorIA('respuesta vacía');
       proveedor.fallos = 0;
-      console.log(`[IA] ${ruta} -> ${nombre} (${Date.now() - inicio} ms)`);
+      const cuota = cuotas[nombre];
+      console.log(`[IA] ${ruta} -> ${nombre} (${Date.now() - inicio} ms)${cuota ? ` · quedan ${cuota.restantes}/${cuota.limite} hoy` : ''}`);
       return texto;
     } catch (err) {
       const pausa = pausaPorError(err, ++proveedor.fallos);
       proveedor.pausaHasta = Date.now() + pausa;
-      console.warn(`[IA] ${nombre} falló (${err.estado || err.name}): ${err.message}. En pausa ${Math.round(pausa / 1000)} s.`);
+      const cuota = cuotas[nombre];
+      if (err.estado === 429 && /per day|RPD|TPD/i.test(err.message)) {
+        // Cuota del día agotada en este carril: se usan los demás hasta que Groq la renueve.
+        const minutos = cuota ? Math.max(1, Math.round((cuota.renuevaEn - Date.now()) / 60_000)) : Math.round(pausa / 60_000);
+        console.warn(`[IA] ${nombre}: se acabó la cuota gratis de hoy de este modelo con esta clave. Sigo con los demás; se renueva en ${minutos} min.`);
+      } else if (err.estado === 429) {
+        console.warn(`[IA] ${nombre}: demasiadas peticiones seguidas (límite por minuto). Espero ${Math.round(pausa / 1000)} s y sigo con otro.`);
+      } else {
+        console.warn(`[IA] ${nombre} falló (${err.estado || err.name}): ${err.message}. En pausa ${Math.round(pausa / 1000)} s.`);
+      }
     }
   }
   return null;
@@ -3583,6 +3633,10 @@ async function cumplirRondas(orden, acciones) {
 /** Cuenta cómo le fue con una frase de su personalidad (sin inventar). Si no hay IA, lo dice tal cual. */
 function narrarResultado(orden, informe) {
   const hechos = informe.join(' ');
+  if (!cuotaSana('iniciativa')) {
+    decir(hechos, { recordar: true }); // poca cuota: se guarda para las órdenes y la charla
+    return;
+  }
   enCola(async () => {
     const contenido =
       `TU SITUACIÓN\n${describirSituacion(false)}\n\nEl jugador te pidió: "${orden}". Ya terminaste. Lo que pasó de verdad: ${hechos}\n` +
@@ -4316,7 +4370,8 @@ async function instintoIniciativa() {
   ultimaActividad = Date.now();
 
   // Una de cada dos usa la IA: en 4 h eso ahorra unas 120 peticiones a Groq.
-  if (iniciativas % 2 === 0) {
+  // Solo 1 de cada 3 comentarios usa IA (y solo si sobra cuota): el plan gratis da 100 peticiones al día por modelo.
+  if (iniciativas % 3 !== 0 || !cuotaSana('iniciativa')) {
     decir(esNatural() ? fraseLocalIniciativa() : frase('iniciativa'), { recordar: true });
     return;
   }
@@ -4398,7 +4453,7 @@ let historialResumido = 0;
 /** Resume lo importante de la sesión y lo guarda en la memoria larga (con Groq: barato). */
 async function resumirSesion(forzar = false) {
   const nuevos = memoria.historial.length - historialResumido;
-  if (!forzar && nuevos < 12) return;
+  if (!forzar && nuevos < 20) return;
   if (memoria.historial.length === 0 && memoria.bitacora.length === 0) return;
   const contenido =
     `CHARLA\n${charlaReciente(20)}\n\nACCIONES\n${memoria.bitacora.slice(-20).join('\n')}\n\n` +
@@ -4623,7 +4678,7 @@ function iniciarInstintos() {
   cadaCierto(5_000, instintoIniciativa);
   cadaCierto(5_000, instintoObservar);
   cadaCierto(15_000, instintoTareaPropia);
-  cadaCierto(10 * 60_000, () => resumirSesion(false));
+  cadaCierto(30 * 60_000, () => resumirSesion(false));
   cadaCierto(2_000, instintoNecesidades);
   cadaCierto(500, instintoMontura);
   cadaCierto(1_000, ajustarCaidaPermitida);
