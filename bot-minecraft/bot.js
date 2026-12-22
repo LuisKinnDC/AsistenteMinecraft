@@ -418,10 +418,20 @@ function cambiarModo(nuevo) {
   broadcast(`MODO:${modo}`);
 }
 
+// Groserías fuertes -> versión suave (TikTok penaliza el directo), respetando la mayúscula.
+const SUAVES = [[/^mierda$/i, 'porquería'], [/^put[ao]s?$/i, 'pucha'], [/^carajo$/i, 'caray'], [/^joder$/i, 'rayos'], [/^coño$/i, 'rayos'],
+  [/^cagad[ao]$/i, 'roche'], [/^pendej[ao]s?$/i, 'tonto'], [/^huev[oó]n(es)?$/i, 'causa'], [/^conchatumadre$/i, 'asu mare']];
+const GROSERIAS = /\b(mierda|put[ao]s?|carajo|joder|coño|cagad[ao]|pendej[ao]s?|huev[oó]n(?:es)?|conchatumadre)\b/gi;
+
 /** Deja el texto en una línea, sin etiquetas ni markdown y sin poder ejecutar comandos "/". */
 function limpiarTexto(texto) {
   return String(texto)
     .replace(/\[ACCION:[^\]]*\]?/gi, '')
+    // Groserías fuertes: TikTok penaliza el directo. Se cambian por versiones suaves.
+    .replace(GROSERIAS, (palabra) => {
+      const suave = SUAVES.find(([patron]) => patron.test(palabra))[1];
+      return palabra[0] === palabra[0].toUpperCase() ? suave[0].toUpperCase() + suave.slice(1) : suave;
+    })
     // Emojis: la voz los lee raro y en el chat del juego no se ven.
     .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, '')
     // "¡Claro!", "Con gusto", "Por supuesto" al empezar suenan a asistente: se cambian por el "sí" de su país.
@@ -1080,8 +1090,64 @@ const FRASES = {
   }
 };
 
+// "ok" = respuesta al recibir una orden sencilla; "listo" = al terminarla ({hechos}: lo que hizo). Sin IA.
+const FRASES_ORDEN = {
+  natural: {
+    quieto: () => ['Me quedo aquí.', 'Aquí te espero.', 'Okey, no me muevo.'],
+    seguir: () => ['¡Voy contigo!', 'Detrás de ti.', '¡Vamos!'],
+    ok: () => ['¡Voy!', 'Dale, ahí voy.', '¡Hecho, voy para allá!', 'Okey, me pongo con eso.'],
+    listo: ({ hechos }) => [`${hechos}`, `¡Listo! ${hechos}`, `${hechos} Seguimos con lo que quieras.`]
+  },
+  toxica: {
+    quieto: () => ['Aquí te espero. No te pierdas, noob.', 'Me quedo. Intenta no morir sin mí.'],
+    seguir: () => ['Voy, que sin mí te matan.', 'Te sigo, alguien tiene que cuidarte.'],
+    ok: () => ['Fácil. Mira y aprende.', 'Hasta con los ojos cerrados.', 'Déjamelo a la pro.', 'Obvio, alguien tiene que hacerlo bien.'],
+    listo: ({ hechos }) => [`${hechos} Fácil, como siempre.`, `${hechos} De nada, noob.`, `${hechos} Toma nota de cómo se hace.`]
+  },
+  renegona: {
+    quieto: () => ['Por fin un descanso.', 'Me quedo, y no pienso moverme.'],
+    seguir: () => ['Voy, voy... qué remedio.', 'Uff, otra vez detrás de ti.'],
+    ok: () => ['Uff... ya voy.', '¿Y por qué siempre yo? Bueno, voy.', 'Qué fastidio, pero voy.', 'Ajá, otra chamba más.'],
+    listo: ({ hechos }) => [`${hechos} ¿Contento?`, `${hechos} Y ni las gracias, seguro.`, `${hechos} Ahora déjame descansar.`]
+  },
+  sarcastica: {
+    quieto: () => ['Qué emoción, quedarme aquí parada. Lo mejor del día.'.replace('parada', g('parada', 'parado')), 'Me quedo. No me extrañes mucho.'],
+    seguir: () => ['Te sigo, como tu fan número uno.', 'Voy detrás, qué privilegio.'],
+    ok: () => ['Uy, qué emoción, voy.', 'Mi sueño hecho realidad. Voy.', 'Por supuestísimo, jefe supremo.', 'Lo que usted mande, majestad.'],
+    listo: ({ hechos }) => [`${hechos} Aplausos, por favor.`, `${hechos} Otra hazaña histórica.`, `${hechos} El público enloquece.`]
+  },
+  tierna: {
+    quieto: () => ['Te espero aquí... no tardes, eh.', 'Me quedo, pero vuelve pronto.'],
+    seguir: () => ['¡Voy contigo! No es que me guste estar contigo, eh.', '¡Espérame!'],
+    ok: () => ['¡Sí! Voy contigo... digo, voy.', '¡Voy! No es que me haga ilusión, eh.', '¡Dale! Lo hago por ti.'],
+    listo: ({ hechos }) => [`${hechos} Espero que te guste... no es que me importe, eh.`, `${hechos} No es que me importe que te guste, eh.`, `${hechos} ¡Te quedó bonito!`]
+  },
+  caotica: {
+    quieto: () => ['¡Me quedo vigilando la base como una guardiana!'.replace('una guardiana', g('una guardiana', 'un guardián')), '¡Nadie pasará!'],
+    seguir: () => ['¡Te cubro la espalda!', '¡En marcha, compañero de aventuras!'],
+    ok: () => ['¡A LA CARGA!', '¡Misión aceptada, que empiece la acción!', '¡Esto va a ser épico!'],
+    listo: ({ hechos }) => [`¡MISIÓN CUMPLIDA! ${hechos}`, `${hechos} ¡Qué escena, merece una película!`, `¡Victoria! ${hechos}`]
+  }
+};
+
 // Versiones peruanas de algunas frases locales (si la forma de hablar es Perú).
 const FRASES_PERU = {
+  natural: {
+    ok: () => ['¡Al toque!', 'Dale, voy.', 'Ahí voy, causa.', 'Chévere, me pongo.'],
+    listo: ({ hechos }) => [`${hechos} Bacán.`, `Listo, causa. ${hechos}`, `${hechos}`]
+  },
+  sarcastica: {
+    ok: () => ['Uy, qué emoción, voy pe.', 'Lo que usted mande, campeón.', 'Mi sueño hecho realidad, oe.'],
+    listo: ({ hechos }) => [`${hechos} Aplausos pues.`, `${hechos} Qué tal nivel, ah.`]
+  },
+  tierna: {
+    ok: () => ['¡Ya voy! No es que me haga ilusión, eh.', '¡Dale! Lo hago por ti, pe.'],
+    listo: ({ hechos }) => [`${hechos} Espero que te guste, pe.`, `${hechos} No es que me importe, ah.`]
+  },
+  caotica: {
+    ok: () => ['¡Asu mare, a la carga!', '¡Misión aceptada, causa!'],
+    listo: ({ hechos }) => [`¡Asu, misión cumplida! ${hechos}`, `${hechos} ¡Qué épico, mano!`]
+  },
   renegona: {
     golpe: () => ['Oe mano, ¿qué te pasa? Así no es.', '¿Y ahora me pegas? Hazlo tú pues, qué fastidio.', 'Aj, otra vez. Ni me pagas y encima me pegas.'],
     peligro: ({ enemigo }) => [`Oe, ${enemigo}... ya voy, ya voy, qué fastidio.`, `¿Y por qué siempre yo con ${enemigo}? Ya fue, voy.`],
@@ -1090,21 +1156,32 @@ const FRASES_PERU = {
     muerte_jugador: () => ['Asu, te moriste... y seguro me toca ir por tus cosas, ¿no?', 'Otra vez al suelo, mano. Así no es pues.'],
     dano_jugador: () => ['Oe, te están dando. Cuídate pues, que luego yo pago el pato.', 'Así no es, mano, esquiva.'],
     iniciativa: () => ['Oe mano, ¿ya podemos descansar o qué?', 'Todo el día chambeando y ni un gracias, pe.'],
-    muerte_propia: () => ['Pucha, me morí. Ni morir tranquila me dejan, oe.'.replace('tranquila', g('tranquila', 'tranquilo'))]
+    muerte_propia: () => ['Pucha, me morí. Ni morir tranquila me dejan, oe.'.replace('tranquila', g('tranquila', 'tranquilo'))],
+    ok: () => ['Qué fastidio... ya voy pe.', '¿Y por qué siempre yo? Ya fue, voy.', 'Oe, ¿otra vez? Bueno, voy.', 'Ni me pagas, pero ahí voy.'],
+    quieto: () => ['Por fin un descanso, oe.', 'Me quedo nomás. No me muevo ni aunque me pagues.'],
+    seguir: () => ['Voy pe, voy... qué remedio.', 'Oe, espérame pues.'],
+    listo: ({ hechos }) => [`${hechos} ¿Contento?`, `${hechos} Y ni las gracias, ¿no?`, `${hechos} Ahora déjame descansar, oe.`]
   },
   toxica: {
     golpe: () => ['¿Me pegaste? Qué manco eres, causa.', 'Pégale a los mobs, no a tu carry, pe.'],
+    ok: () => ['Fácil, mira y aprende, causa.', 'Déjamelo a la pro, pe.', 'Eso lo hago con los ojos cerrados, mano.'],
+    listo: ({ hechos }) => [`${hechos} Fácil, como siempre.`, `${hechos} De nada, noob.`, `${hechos} Así se hace, causa.`],
     muerte_jugador: () => ['Y al suelo. Skill issue, mano.', 'Asu, qué roche. Sin mí no duras ni un día, causa.']
   }
 };
+
+const ultimaFrase = {}; // tipo -> última frase dicha (para no repetirla seguida)
 
 /** Frase local de la personalidad activa para ese momento. */
 function frase(tipo, datos = {}) {
   // Con varias personalidades, cada vez habla una de ellas al azar.
   const modo = elegir(personalidad.modos);
   const peruana = acento === 'peru' ? FRASES_PERU[modo]?.[tipo] : null;
-  const lista = (peruana || FRASES[modo]?.[tipo] || FRASES.natural[tipo])(datos);
-  return elegir(lista);
+  const lista = (peruana || FRASES[modo]?.[tipo] || FRASES_ORDEN[modo]?.[tipo] || FRASES.natural[tipo] || FRASES_ORDEN.natural[tipo])(datos);
+  const distintas = lista.filter((f) => f !== ultimaFrase[tipo]);
+  const elegida = elegir(distintas.length ? distintas : lista);
+  ultimaFrase[tipo] = elegida;
+  return elegida;
 }
 
 // Reacciones a lo que pasa en el juego: se le pasa a la IA como [EVENTO: ...] y, si no responde, frase local.
@@ -1250,6 +1327,7 @@ function razonamientoGroq(modelo) {
 // Cuota de cada carril (modelo + clave) según Groq: peticiones que quedan hoy y cuándo se renuevan.
 // El plan gratis da 100 peticiones al día por modelo y por clave: hay que repartirlas.
 const cuotas = {};
+let ultimoUso = null; // tokens de la última respuesta de Groq (para ver cuánto gasta cada cosa)
 
 /** "24h0m0s", "14m24s", "7.66s" -> milisegundos. */
 function aMilisegundos(texto) {
@@ -1305,6 +1383,8 @@ async function llamarGroq(modelo, clave, sistema, contenido, { json = false, car
     throw new ErrorIA(cuerpo, res.status, espera || undefined);
   }
   const datos = await res.json();
+  const uso = datos.usage || {};
+  ultimoUso = { entrada: uso.prompt_tokens, cache: uso.prompt_tokens_details?.cached_tokens || 0, salida: uso.completion_tokens };
   return datos.choices?.[0]?.message?.content;
 }
 
@@ -1352,14 +1432,16 @@ const RUTAS = {
   // Tu voz y el chat del juego: el 120b (el 20b se perdía con personalidades fuertes y decía incoherencias).
   // Empieza por la clave 2 para no gastar la cuota de las acciones, que van por la clave 1.
   // Si el 120b de la clave 2 se agota, sigue con Qwen (otra cuota) antes de tocar el 120b de las acciones.
-  charla: ['groq120_2', 'qwen_2', 'qwen', 'groq120', 'groq_2', 'groq', 'gemini', 'gemma'],
-  tiktok: ['qwen', 'qwen_2', 'groq', 'groq_2', 'groq120', 'groq120_2', 'gemini', 'gemma'], // comentarios del directo
+  charla: ['groq120_2', 'qwen_2', 'qwen', 'groq120', 'gemini', 'groq_2', 'groq', 'gemma'],
+  tiktok: ['qwen', 'qwen_2', 'gemini', 'groq_2', 'groq', 'groq120_2', 'groq120', 'gemma'], // comentarios del directo
   // Comentarios que preguntan cómo funciona Minecraft: Qwen y el 20b inventan datos del juego; el 120b acierta.
   // Son pocos, así que apenas gastan la cuota de acciones.
   tiktok_juego: ['groq120', 'groq120_2', 'qwen', 'qwen_2', 'groq', 'groq_2', 'gemini', 'gemma'],
   accion: ['groq120', 'groq120_2', 'qwen', 'qwen_2', 'groq', 'groq_2', 'gemini', 'gemma'],
   // La iniciativa propia nunca gasta la cuota de acciones: si Groq no está, usa frases locales.
-  iniciativa: ['groq', 'groq_2'] // si se agota (o queda poca), frases locales: nunca gasta la cuota de TikTok ni de acciones
+  // Comentarios espontáneos, reacciones y resúmenes: primero Gemini (otra cuota, aparte de Groq); si no, el 20b.
+  // Si todo eso se agota (o queda poca), frases locales: nunca gasta la cuota de TikTok ni de acciones.
+  iniciativa: ['gemini', 'groq', 'groq_2']
 };
 
 function pausaPorError(err, fallos) {
@@ -1375,12 +1457,15 @@ async function consultarIA(ruta, sistema, contenido, opciones = {}) {
     const proveedor = PROVEEDORES[nombre];
     if (!proveedor.activo || Date.now() < proveedor.pausaHasta || cuotaAgotada(nombre)) continue;
     const inicio = Date.now();
+    ultimoUso = null;
     try {
       const texto = (await proveedor.llamar(sistema, contenido, opciones))?.trim();
       if (!texto) throw new ErrorIA('respuesta vacía');
       proveedor.fallos = 0;
       const cuota = cuotas[nombre];
-      console.log(`[IA] ${ruta} -> ${nombre} (${Date.now() - inicio} ms)${cuota ? ` · quedan ${cuota.restantes}/${cuota.limite} hoy` : ''}`);
+      const uso = nombre.startsWith('gem') ? null : ultimoUso;
+      console.log(`[IA] ${ruta} -> ${nombre} (${Date.now() - inicio} ms)${cuota ? ` · quedan ${cuota.restantes}/${cuota.limite} hoy` : ''}` +
+        (uso?.entrada ? ` · ${uso.entrada} tokens de entrada (${uso.cache} en caché), ${uso.salida} de salida` : ''));
       return texto;
     } catch (err) {
       const pausa = pausaPorError(err, ++proveedor.fallos);
@@ -3035,6 +3120,51 @@ async function cosechar(t) {
   return { cosechados, replantados };
 }
 
+// ------------------------------------------------------- Órdenes rápidas sin IA
+// Las órdenes cortas y claras se entienden sin preguntar a la IA (0 peticiones): el plan gratis da 100 al día por modelo.
+const MATERIAL_ES = { tierra: 'dirt', piedra: 'stone', piedras: 'stone', madera: 'log', tronco: 'log', troncos: 'log', arena: 'sand',
+  grava: 'gravel', carbon: 'coal_ore', hierro: 'iron_ore', cobre: 'copper_ore', oro: 'gold_ore', diamante: 'diamond_ore',
+  diamantes: 'diamond_ore', heno: 'hay_block' };
+const ENTREGA_ES = { tierra: 'dirt', piedra: 'stone', piedras: 'stone', madera: 'log', troncos: 'log', tablones: 'planks', carbon: 'coal',
+  arena: 'sand', heno: 'hay_block', trigo: 'wheat', semillas: 'wheat_seeds', chuletas: 'porkchop', chuleta: 'porkchop', carne: 'beef',
+  todo: '', 'tus cosas': '' };
+const RELLENO_ORDEN = /^(?:(?:oye|oe|ya|porfa|por favor|ahora|bueno|ok|dale|a ver|luna|mano|causa)\s+)+/;
+const COLA_ORDEN = /(?:\s+(?:pe|pues|porfa|por favor|causa|mano|ya|ahora|rapido|al toque))+$/;
+
+function ordenRapida(textoOriginal) {
+  if (/\?/.test(textoOriginal)) return null; // las preguntas van a la IA
+  const nombres = [NOMBRE, CONFIG.nombreBot].map((n) => normalizar(n || '')).filter(Boolean);
+  let t = normalizar(textoOriginal).replace(/[¡!.,;:]/g, ' ').replace(/\s+/g, ' ').trim();
+  for (const n of nombres) t = t.replace(new RegExp(`^${n}\\s+|\\s+${n}$`, 'g'), '');
+  t = t.replace(RELLENO_ORDEN, '').replace(COLA_ORDEN, '').trim();
+  if (!t || t.split(' ').length > 7) return null; // frases largas o con matices: mejor la IA
+  const num = (texto, porDefecto) => /\b(\d{1,2})\b/.exec(texto)?.[1] || porDefecto;
+  let m;
+  if (/^(sigueme|ven|vente|vamos|ven aca|ven aqui|acompaname|sigueme nomas)$/.test(t)) return [['SEGUIR']];
+  if (/^(quedate( aqui| ahi| quiet[oa])?|quiet[oa]|esperame( aqui)?|espera( aqui)?|detente|para|alto)$/.test(t)) return [['QUIETO']];
+  if (/^(duerme|a dormir|vamos a dormir|acuestate|anda a dormir)$/.test(t)) return [['DORMIR']];
+  if (/^(bajate|baja|bajate del (barco|bote|caballo|vagoneta))$/.test(t)) return [['BAJAR']];
+  if ((m = /^(?:subete|sube)(?: al| a la| a un| a una)? (barco|bote|balsa|vagoneta|caballo)$/.exec(t))) return [['MONTAR', m[1]]];
+  if (/^cosecha(lo|la)?( todo| el trigo| las zanahorias| las papas| la cosecha)?$/.test(t)) return [['COSECHAR']];
+  if (/^guarda (todo|las cosas|tus cosas)( en el cofre)?$/.test(t)) return [['GUARDAR_COFRE']];
+  if (/^(tala|corta) (un |el |ese |este |una )?arbol(es)?$/.test(t)) return [['TALAR_ARBOL', '1']];
+  if ((m = /^(?:siembra|planta) (trigo|semillas|zanahorias?|papas?|patatas?|remolachas?)$/.exec(t))) return [['SEMBRAR', m[1]]];
+  if ((m = /^(?:pica|picame|mina|minar|consigue|consigueme|saca|sacame|trae|traeme|junta|juntame)(?: me)? (\d{1,2}) (?:de |bloques de )?(\w+)$/.exec(t)) && MATERIAL_ES[m[2]]) {
+    return [['PICAR', MATERIAL_ES[m[2]], m[1]]];
+  }
+  if ((m = /^(?:caza|mata|pega(?:le)?|ataca)(?: a)?(?: un| una| el| la| ese| esa| los| las| este| esta)?(?: (\d{1,2}))? (\w+)$/.exec(t))) {
+    const tipo = ENTIDAD_ES[m[2]];
+    if (tipo && !NO_SE_ATACA.has(tipo)) return [['CAZAR', tipo, m[1] || '1']];
+  }
+  if ((m = /^(?:equipate|ponte|agarra|saca)(?: la| el| tu)? (espada|pico|hacha|pala|azada|escudo|arco)(?: en la mano)?$/.exec(t))) {
+    return [['EQUIPAR', m[1]]];
+  }
+  if ((m = /^(?:dame|pasame|damelo|damela)(?: la| el| las| los| tu| tus)? ?(.*)$/.exec(t)) && m[1] in ENTREGA_ES) {
+    return [ENTREGA_ES[m[1]] ? ['DAR', ENTREGA_ES[m[1]]] : ['DAR']];
+  }
+  return null;
+}
+
 // ------------------------------------------------------------- Cazar y atacar
 // Nombres en español (y en peruano) de los animales y monstruos que se le pueden pedir.
 const ENTIDAD_ES = {
@@ -3385,7 +3515,12 @@ async function ejecutarAccion([tipo, arg1, arg2], t) {
     case 'CAZAR': {
       const pedidos = leerCantidad(arg2, 1);
       const cazados = await cazarPedido(arg1, pedidos, t);
-      if (cazados > 0) decir(`Cacé ${cazados} de ${enEspanol(entidadPedida(arg1))} y recogí lo que soltaron.`, { resultado: true });
+      if (cazados > 0) {
+        const nombre = enEspanol(entidadPedida(arg1));
+        const solo = nombre.replace(/^(un|una) /, '');
+        const plural = /[aeiou]$/.test(solo) ? `${solo}s` : `${solo}es`;
+        decir(`Cacé ${cazados === 1 ? nombre : `${cazados} ${plural}`} y recogí lo que soltaron.`, { resultado: true });
+      }
       return cazados > 0;
     }
     case 'PLANTAR_ARBOL': {
@@ -3633,8 +3768,9 @@ async function cumplirRondas(orden, acciones) {
 /** Cuenta cómo le fue con una frase de su personalidad (sin inventar). Si no hay IA, lo dice tal cual. */
 function narrarResultado(orden, informe) {
   const hechos = informe.join(' ');
-  if (!cuotaSana('iniciativa')) {
-    decir(hechos, { recordar: true }); // poca cuota: se guarda para las órdenes y la charla
+  // Lo normal: una frase de su personalidad con lo que hizo, sin gastar IA. Solo los encargos largos se cuentan con IA.
+  if (informe.length < 3 || !cuotaSana('iniciativa')) {
+    decir(frase('listo', { hechos }), { recordar: true });
     return;
   }
   enCola(async () => {
@@ -3680,6 +3816,15 @@ function procesarOrden(textoOriginal) {
 }
 
 async function responderOrden(texto) {
+  const rapida = ordenRapida(texto);
+  if (rapida) {
+    // Orden sencilla: se hace sin IA (0 peticiones) y contesta con una frase de su personalidad.
+    recordarCharla('Jugador', texto);
+    console.log(`[Plan] Orden rápida, sin IA: ${rapida.map((a) => a.join(':')).join(', ')}`);
+    decir(frase({ QUIETO: 'quieto', SEGUIR: 'seguir' }[rapida[0][0]] || 'ok'), { recordar: true });
+    if (botListo) cumplirOrden(texto, rapida).catch((err) => console.error('[Agente]', err.message));
+    return;
+  }
   {
     const esAccion = REGEX_ACCION.test(normalizar(texto));
     const relacionados = buscarRecuerdos(texto);
