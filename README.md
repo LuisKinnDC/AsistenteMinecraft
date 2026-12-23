@@ -108,7 +108,7 @@ Limitaciones: la conexión con TikTok usa una librería no oficial (TikTokLive),
 
 ### Memoria e identidad de Luna
 
-En la pestaña **Identidad y memoria** del panel está **quién es Luna**: nombre, creador, fecha de creación y propósito. Lo sabe siempre (va en cada respuesta de la IA), así que si alguien le pregunta en el directo quién es o quién la creó, contesta con esos datos. Cada persona es la creadora de su asistente: por defecto, el creador es tu nick de Minecraft y la fecha es el día en que la abriste por primera vez; cámbialos y pulsa *Guardar identidad*. Al cambiar el nombre, en la charla se aplica al momento; su nombre dentro de Minecraft (si no lo cambiaste a mano), la voz y el orbe, al pulsar Detener e Iniciar.
+En la pestaña **Identidad y memoria** del panel está **quién es Luna**: nombre, creador, fecha de creación y propósito. Lo sabe siempre (va en cada respuesta de la IA), así que si alguien le pregunta en el directo quién es o quién la creó, contesta con esos datos. Cada persona es la creadora de su asistente: por defecto, el creador es tu nick de Minecraft y la fecha es el día en que la abriste por primera vez; cámbialos y pulsa *Guardar identidad*. Al cambiar el nombre, en la charla se aplica al momento; su nombre dentro de Minecraft también se actualiza, y el panel ofrece reiniciarse (deteniendo a Luna si está encendida) para que el nombre nuevo salga en todas partes: panel, juego, voz y orbe.
 
 Además sabe que el programa **Luna AI lo desarrolló LuisKinnDC**: lo dice solo si le preguntan quién hizo el programa o el sistema, sin confundirlo con quien la creó a ella.
 
@@ -149,6 +149,8 @@ Cómo funciona: Luna entra en LAN sin cuenta, así que el juego le pone una skin
 - **Con Minecraft abierto**, actívalo una vez: *Opciones → Paquetes de recursos →* pasa **LunaAI_Skin** a la derecha *→ Hecho*. Si ya estaba activo y cambias de skin, pulsa **F3+T** en el juego.
 - Con el nombre **Luna**, el juego usa el modelo de **brazos finos** (Alex). El panel avisa si la skin elegida es de brazos anchos.
 - Acepta skins de 64×64, las antiguas de 64×32 (las convierte) y las HD cuadradas (las reduce).
+
+**¿Quién ve la skin?** Tú y, por tanto, tu directo de TikTok. Otros jugadores en tu LAN o servidor la ven con la skin por defecto, salvo que instalen también el paquete **LunaAI_Skin** (puedes pasárselo: está en la carpeta `resourcepacks` de tu Minecraft). Para que todos la vean sin instalar nada, Luna tendría que entrar con una cuenta de Microsoft propia que tenga esa skin, o el servidor usar un plugin como SkinsRestorer.
 
 `detener_luna.bat` sigue sirviendo para cerrar a la fuerza cualquier parte que se quede abierta.
 

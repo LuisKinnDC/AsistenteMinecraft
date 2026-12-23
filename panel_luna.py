@@ -830,6 +830,7 @@ class Panel:
             "tiktok": Componente("tiktok", "TikTok Live"),
         }
         self.cerrando = False
+        self.reiniciar_panel = False  # tras cambiar el nombre: se vuelve a abrir solo
         self.deteniendo = False
         self.mostrar_acciones = tk.BooleanVar(value=True)
         self.latencias = deque(maxlen=20)
@@ -1690,9 +1691,9 @@ class Panel:
         nombre_antes = antes.get("ASISTENTE_NOMBRE", "Luna")
         nuevos = {"ASISTENTE_NOMBRE": datos["nombre"][:24], "ASISTENTE_GENERO": self.v_genero.get(),
                   "ASISTENTE_VOZ": self.voz_elegida(self.v_genero.get(), self.v_voz.get())}
-        # Su nombre dentro de Minecraft se sacaba del primer nombre y no cambiaba nunca: si era el automático, se renueva.
-        nick_auto = antes.get("MC_BOT", "") in ("", nick_de(nombre_antes))
-        if nick_auto and nombre_antes != datos["nombre"][:24]:
+        # Al cambiar el nombre, su nombre dentro de Minecraft lo sigue siempre (antes se quedaba con el primero).
+        # Si se quiere otro distinto, se cambia después en «Dónde jugar».
+        if nombre_antes != datos["nombre"][:24]:
             nuevos["MC_BOT"] = nick_de(datos["nombre"][:24])
             self.v_nombre_bot.set(nuevos["MC_BOT"])
         guardar_env(nuevos)
@@ -1707,12 +1708,33 @@ class Panel:
             self.enviar_ws("RECARGAR_IDENTIDAD")
         if not cambio:
             self.sistema("Identidad guardada.")
-        elif self.cuenta() != "offline":
-            self.sistema(f"Identidad guardada. En la charla ya se llama {datos['nombre'][:24]}. Su nombre dentro de Minecraft es el de "
-                         "su cuenta de Microsoft; la voz y el orbe cambian al pulsar Detener e Iniciar.")
+            return
+        nuevo = datos["nombre"][:24]
+        en_juego = "el de su cuenta de Microsoft" if self.cuenta() != "offline" else self.v_nombre_bot.get()
+        self.sistema(f"Identidad guardada. En la charla ya se llama {nuevo}. Nombre dentro de Minecraft: {en_juego}.")
+        encendida = any(c.vivo for c in self.componentes.values())
+        pregunta = (f"Para que «{nuevo}» aparezca en todo el panel, al entrar a Minecraft, en la voz y en el orbe, hay que "
+                    + ("detener el asistente y volver a abrir el panel" if encendida else "volver a abrir el panel")
+                    + ". ¿Lo hago ahora?")
+        if not messagebox.askyesno(nuevo, pregunta):
+            self.sistema("El nombre nuevo saldrá en todas partes la próxima vez que abras el panel.")
+            return
+        if encendida:
+            self.reiniciar_panel = self.cerrando = True
+            self.detener()
         else:
-            self.sistema(f"Identidad guardada. En la charla ya se llama {datos['nombre'][:24]}. Su nombre dentro de Minecraft "
-                         f"({self.v_nombre_bot.get()}), la voz y el orbe cambian al pulsar Detener e Iniciar.")
+            self.reabrir_panel()
+
+    def reabrir_panel(self):
+        """Cierra el panel y lo vuelve a abrir (para aplicar un nombre o género nuevo en todos los textos)."""
+        entorno = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI", "_MEIPASS"))}
+        entorno["PYINSTALLER_RESET_ENVIRONMENT"] = "1"  # el .exe nuevo debe desempaquetarse aparte del que se cierra
+        orden = [sys.executable] if EMPAQUETADO else [sys.executable, str(Path(__file__).resolve())]
+        try:
+            subprocess.Popen(orden, cwd=str(RAIZ), env=entorno, close_fds=True)
+        except OSError as error:
+            self.sistema(f"No pude volver a abrir el panel: {error}. Ábrelo tú.")
+        self.raiz.destroy()
 
     def mostrar_recuerdos(self):
         try:
@@ -2366,7 +2388,10 @@ class Panel:
                     self.lbl_modo.configure(text="Modo espera")
                     self.sistema(f"{NOMBRE} {g('detenida', 'detenido')}.")
                     if self.cerrando:
-                        self.raiz.destroy()
+                        if self.reiniciar_panel:
+                            self.reabrir_panel()
+                        else:
+                            self.raiz.destroy()
                         return
         except queue.Empty:
             pass
