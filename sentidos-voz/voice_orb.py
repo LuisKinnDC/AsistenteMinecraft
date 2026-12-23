@@ -446,7 +446,7 @@ class VoiceOrb:
     # ------------------------------------------------------------- Configuración
     @staticmethod
     def cargar_config():
-        config = {"x": None, "y": None, "tamano": "Mediano", "globo": True, "fondo": "transparente"}
+        config = {"x": None, "y": None, "tamano": "Mediano", "globo": False, "fondo": "transparente"}
         try:
             guardado = json.loads(ARCHIVO_CONFIG.read_text(encoding="utf-8"))
             config.update({k: v for k, v in guardado.items() if k in config})

@@ -1861,8 +1861,8 @@ class Panel:
 
         controles = tk.Frame(zona, bg=C.tarjeta)
         controles.grid(row=0, column=1, sticky="nsew", padx=(px(8), 0))
-        self.v_orbe = tk.BooleanVar(value=bool(config.get("activo", True)))
-        self.v_orbe_globo = tk.BooleanVar(value=bool(config.get("globo", True)))
+        self.v_orbe = tk.BooleanVar(value=bool(config.get("activo", False)))
+        self.v_orbe_globo = tk.BooleanVar(value=bool(config.get("globo", False)))
         Marca(controles, "Abrir el orbe al pulsar «Iniciar»", self.v_orbe, comando=self.guardar_orbe, fuente="cuerpo_sm").pack(anchor="w")
         Marca(controles, "Subtítulos debajo del orbe", self.v_orbe_globo, comando=self.guardar_orbe,
               fuente="cuerpo_sm").pack(anchor="w", pady=(px(4), px(10)))
@@ -1988,7 +1988,7 @@ class Panel:
         try:
             return json.loads(ARCHIVO_ORBE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {"x": None, "y": None, "tamano": "Mediano", "globo": True, "fondo": "transparente", "activo": True}
+            return {"x": None, "y": None, "tamano": "Mediano", "globo": False, "fondo": "transparente", "activo": False}  # apagados hasta que se activen
 
     def coordenadas_orbe(self, posicion, tamano):
         lado = TAMANOS_ORBE.get(tamano, 200) * ESCALA

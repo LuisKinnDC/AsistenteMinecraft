@@ -83,7 +83,7 @@ No compartas `.env` ni lo muestres en directo.
 | Conversación | Lo que dices tú (por voz o escrito), lo que responde Luna, los comentarios de TikTok y sus acciones. Abajo puedes **escribirle a Luna** sin usar la voz |
 | Identidad y memoria | Quién es, su voz, su **personalidad** (con intensidad) y lo que ha aprendido |
 | Cerebro | Latencia media de la IA, acciones hechas, qué IA responde ahora y el registro con filtros (percepción, razonamiento, acciones, errores) |
-| Voz / Orbe / TikTok | Estado y registro de cada parte. En *Orbe*: si se abre al iniciar, subtítulos, **fondo** (oscuro, verde o transparente), posición, tamaño y cómo capturarlo. En *TikTok*: espectadores, comentarios y regalos, con filtros |
+| Voz / Orbe / TikTok | Estado y registro de cada parte. En *Orbe*: si se abre al iniciar y los subtítulos (los dos vienen desactivados: actívalos para el directo), **fondo** (oscuro, verde o transparente), posición, tamaño y cómo capturarlo. En *TikTok*: espectadores, comentarios y regalos, con filtros |
 | Consumo | CPU y RAM de cada parte, de Luna en total, de Minecraft y del PC, cada 2 s. Abajo, qué IA respondió la última vez y cuántas peticiones lleva por minuto |
 
 El panel usa las fuentes y los iconos de `recursos/fuentes` (licencias libres, ver `LICENCIAS.txt`); si faltan, usa las de Windows.
