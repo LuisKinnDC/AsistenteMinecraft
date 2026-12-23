@@ -35,7 +35,10 @@ const ARCHIVO_ENV = path.join(__dirname, '..', '.env');
 if (fs.existsSync(ARCHIVO_ENV)) process.loadEnvFile(ARCHIVO_ENV);
 
 // Cada persona elige en el panel cómo se llama su asistente y si es chica o chico.
-const NOMBRE = (process.env.ASISTENTE_NOMBRE || 'Luna').trim().slice(0, 24) || 'Luna';
+// Cambia en vivo si se renombra desde el panel (Identidad y memoria).
+let NOMBRE = (process.env.ASISTENTE_NOMBRE || 'Luna').trim().slice(0, 24) || 'Luna';
+// Quién hizo el programa (fijo). El "creador" de cada asistente es quien lo usa y se edita en el panel.
+const AUTOR_SISTEMA = 'LuisKinnDC';
 const ES_CHICO = (process.env.ASISTENTE_GENERO || '').toLowerCase() === 'chico';
 /** Elige la palabra según el género del asistente: g('cansada', 'cansado'). */
 const g = (femenino, masculino) => (ES_CHICO ? masculino : femenino);
@@ -270,7 +273,7 @@ const IDENTIDAD_POR_DEFECTO = {
 };
 const identidad = { ...IDENTIDAD_POR_DEFECTO };
 
-function cargarIdentidad() {
+function cargarIdentidad({ recarga = false } = {}) {
   const defectos = { ...IDENTIDAD_POR_DEFECTO, creador: CONFIG.jugador || '' };
   if (db) {
     for (const [clave, valor] of Object.entries(defectos)) {
@@ -281,7 +284,13 @@ function cargarIdentidad() {
     Object.assign(identidad, defectos);
   }
   if (!identidad.creador) identidad.creador = CONFIG.jugador || 'su creador';
-  // El nombre elegido en el panel siempre gana (por si se cambió después).
+  if (recarga) {
+    // El panel acaba de guardar la identidad: manda lo guardado (antes se volvía al nombre con el que arrancó).
+    NOMBRE = (identidad.nombre || NOMBRE).trim().slice(0, 24) || NOMBRE;
+    PALABRAS_VACIAS.add(normalizar(NOMBRE));
+    return;
+  }
+  // Al arrancar, el nombre de .env (el del panel) gana por si la base quedó con uno anterior.
   if (process.env.ASISTENTE_NOMBRE && identidad.nombre !== NOMBRE) {
     identidad.nombre = NOMBRE;
     db?.prepare('INSERT OR REPLACE INTO identidad (clave, valor) VALUES (?, ?)').run('nombre', NOMBRE);
@@ -296,7 +305,9 @@ function fechaLegible(iso) {
 
 function textoIdentidad() {
   return `Te llamas ${identidad.nombre}. Te creó ${identidad.creador} el ${fechaLegible(identidad.fecha_creacion)}. ` +
-    `Tu propósito: ${identidad.proposito}`;
+    `Tu propósito: ${identidad.proposito} ` +
+    `El programa con el que funcionas (Luna AI) lo desarrolló ${AUTOR_SISTEMA}: dilo solo si te preguntan quién hizo el ` +
+    `programa o el sistema; no lo confundas con quien te creó a ti (${identidad.creador}).`;
 }
 
 /** Borra todo lo aprendido y deja solo la identidad. */
@@ -649,7 +660,7 @@ async function manejarMensaje(ws, msg) {
   } else if (msg === 'BORRAR_MEMORIA') {
     borrarMemoria();
   } else if (msg === 'RECARGAR_IDENTIDAD') {
-    cargarIdentidad();
+    cargarIdentidad({ recarga: true });
     console.log(`[Memoria] Identidad actualizada: ${textoIdentidad()}`);
   } else if (msg.startsWith('COMENTARIOS:')) {
     modoComentarios = leerModoComentarios(msg.slice(12));

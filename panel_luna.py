@@ -1687,9 +1687,16 @@ class Panel:
             messagebox.showwarning(NOMBRE, "Escribe un nombre.")
             return
         antes = leer_env()
-        guardar_env({"ASISTENTE_NOMBRE": datos["nombre"][:24], "ASISTENTE_GENERO": self.v_genero.get(),
-                     "ASISTENTE_VOZ": self.voz_elegida(self.v_genero.get(), self.v_voz.get())})
-        cambio = antes.get("ASISTENTE_NOMBRE", "Luna") != datos["nombre"][:24] or antes.get("ASISTENTE_GENERO", "chica") != self.v_genero.get()
+        nombre_antes = antes.get("ASISTENTE_NOMBRE", "Luna")
+        nuevos = {"ASISTENTE_NOMBRE": datos["nombre"][:24], "ASISTENTE_GENERO": self.v_genero.get(),
+                  "ASISTENTE_VOZ": self.voz_elegida(self.v_genero.get(), self.v_voz.get())}
+        # Su nombre dentro de Minecraft se sacaba del primer nombre y no cambiaba nunca: si era el automático, se renueva.
+        nick_auto = antes.get("MC_BOT", "") in ("", nick_de(nombre_antes))
+        if nick_auto and nombre_antes != datos["nombre"][:24]:
+            nuevos["MC_BOT"] = nick_de(datos["nombre"][:24])
+            self.v_nombre_bot.set(nuevos["MC_BOT"])
+        guardar_env(nuevos)
+        cambio = nombre_antes != datos["nombre"][:24] or antes.get("ASISTENTE_GENERO", "chica") != self.v_genero.get()
         datos["proposito"] = self.txt_proposito.get("1.0", "end").strip()
         try:
             guardar_identidad(datos)
@@ -1698,7 +1705,14 @@ class Panel:
             return
         if self.componentes["cerebro"].vivo:
             self.enviar_ws("RECARGAR_IDENTIDAD")
-        self.sistema("Identidad guardada." + (" El nuevo nombre y género se aplican al reiniciar el asistente y el panel." if cambio else ""))
+        if not cambio:
+            self.sistema("Identidad guardada.")
+        elif self.cuenta() != "offline":
+            self.sistema(f"Identidad guardada. En la charla ya se llama {datos['nombre'][:24]}. Su nombre dentro de Minecraft es el de "
+                         "su cuenta de Microsoft; la voz y el orbe cambian al pulsar Detener e Iniciar.")
+        else:
+            self.sistema(f"Identidad guardada. En la charla ya se llama {datos['nombre'][:24]}. Su nombre dentro de Minecraft "
+                         f"({self.v_nombre_bot.get()}), la voz y el orbe cambian al pulsar Detener e Iniciar.")
 
     def mostrar_recuerdos(self):
         try:
