@@ -1,0 +1,52 @@
+TÉRMINOS Y CONDICIONES DE USO - LUNA AI
+Última actualización: diciembre de 2026
+
+Al instalar o usar Luna AI aceptas estos términos. Si no estás de acuerdo, no lo instales.
+
+1. QUÉ ES LUNA AI
+Luna AI es un programa gratuito que crea un asistente con inteligencia artificial que juega Minecraft Java contigo, te habla por voz, recuerda lo que hacen juntos y puede responder al chat de tus directos de TikTok.
+
+2. LICENCIA
+Luna AI es software libre bajo la licencia GNU GPL-3.0 (archivo LICENSE). Puedes usarlo, estudiarlo, modificarlo y compartirlo gratis. Si compartes una versión modificada, debe seguir siendo GPL-3.0 e incluir su código fuente. Los componentes de terceros que incluye tienen sus propias licencias (archivo LICENCIAS_TERCEROS.txt).
+
+3. SIN GARANTÍA
+Luna AI se ofrece "tal cual", sin garantía de ningún tipo. El autor no se hace responsable de daños o pérdidas causados por su uso, por ejemplo: bloques u objetos perdidos en tus mundos, expulsiones o baneos de servidores, fallos durante un directo o que algún servicio deje de funcionar. Haz copias de seguridad de los mundos que te importen.
+
+4. PROYECTO NO OFICIAL
+Luna AI no tiene relación con Mojang, Microsoft, TikTok, Groq ni Google, ni está aprobado por ellos. Minecraft es una marca de Mojang AB. La voz (edge-tts) y la conexión con TikTok (TikTokLive) usan servicios que no son oficiales y pueden dejar de funcionar en cualquier momento.
+
+5. USO RESPONSABLE
+Tú eres responsable de cómo usas Luna AI:
+- Úsala solo en mundos y servidores donde se permitan bots. Muchos servidores públicos los prohíben; respeta sus reglas.
+- Respeta las normas de TikTok y de tus directos.
+- No la uses para hacer spam, acosar a nadie, hacer trampas en servidores ajenos ni para nada ilegal.
+- Las respuestas las genera una IA: pueden ser inexactas, raras o inapropiadas. Supervísala, sobre todo en directo, y elige la personalidad con criterio.
+
+6. SERVICIOS DE TERCEROS Y TUS CLAVES
+Luna AI usa servicios de inteligencia artificial (Groq y Google Gemini) con TUS propias claves y cuentas. Su uso está sujeto a los términos, límites y precios de cada servicio. Si activas un plan de pago en alguno de ellos, ese coste es tuyo. No compartas tus claves con nadie.
+
+7. PRIVACIDAD
+El autor de Luna AI no recoge ningún dato tuyo: el programa no tiene telemetría ni envía nada a servidores del autor.
+
+Lo que sale de tu PC:
+- El texto de la conversación y la situación del juego se envían a Groq y/o Google para generar las respuestas.
+- Lo que el asistente va a decir se envía al servicio de voz de Microsoft para convertirlo en audio.
+- Si conectas TikTok Live, el programa se conecta a TikTok y a los servicios que usa la librería TikTokLive para leer los comentarios.
+- Si eliges una skin desde un enlace o un nombre de jugador, se descarga de ese sitio.
+- Si el asistente entra con una cuenta de Microsoft, se inicia sesión con Microsoft.
+
+Lo que se queda en tu PC:
+- El audio del micrófono se procesa en tu PC (Whisper) y no se envía a ningún sitio.
+- Tus claves (.env), la memoria del asistente (memoria_luna.db) y la sesión de Microsoft se guardan solo en la carpeta de instalación. Al desinstalar se borran.
+
+8. DONACIONES
+Luna AI es gratis y completo para todos. Las donaciones (por ejemplo, por PayPal) son voluntarias: son un apoyo al proyecto y no compran funciones, soporte, garantía ni ningún otro derecho.
+
+9. MENORES DE EDAD
+Si eres menor de edad, úsalo con permiso de tus padres o tutores. Los servicios de IA y TikTok Live tienen sus propias edades mínimas; respétalas.
+
+10. CAMBIOS
+Estos términos pueden cambiar en nuevas versiones. La versión que acompaña a cada instalador es la que se aplica a esa versión.
+
+11. CONTACTO
+Dudas, errores y sugerencias: https://github.com/LuisKinnDC/AsistenteMinecraft

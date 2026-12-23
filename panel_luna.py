@@ -46,6 +46,7 @@ URI_BOT = "ws://localhost:8080"
 VERSION = "1.1.0"  # crear_instalador.py la lee de aquí
 REPOSITORIO = "https://github.com/LuisKinnDC/AsistenteMinecraft"
 ARCHIVO_TERCEROS = RAIZ / "LICENCIAS_TERCEROS.txt"
+ARCHIVO_TERMINOS = RAIZ / "TERMINOS.txt"
 # Donaciones voluntarias: Luna es gratis y completa para todos; donar no desbloquea nada.
 DONAR_YAPE_NUMERO = ""  # tu número de Yape, p. ej. "987 654 321"
 DONAR_YAPE_NOMBRE = ""  # el nombre que sale en Yape al donar
@@ -994,14 +995,15 @@ class Panel:
         enlaces = tk.Frame(caja, bg=C.tarjeta)
         enlaces.pack(fill="x", pady=(px(14), 0))
 
-        def terceros():
-            if ARCHIVO_TERCEROS.exists():
-                os.startfile(ARCHIVO_TERCEROS)
+        def abrir(archivo):
+            if archivo.exists():
+                os.startfile(archivo)
             else:
                 webbrowser.open(REPOSITORIO)
 
-        Boton(enlaces, "Código fuente", "link", pequeno=True, comando=lambda: webbrowser.open(REPOSITORIO)).pack(side="left")
-        Boton(enlaces, "Licencias de terceros", "info", pequeno=True, comando=terceros).pack(side="left", padx=(px(8), 0))
+        Boton(enlaces, "Código", "link", pequeno=True, comando=lambda: webbrowser.open(REPOSITORIO)).pack(side="left")
+        Boton(enlaces, "Términos", "info", pequeno=True, comando=lambda: abrir(ARCHIVO_TERMINOS)).pack(side="left", padx=(px(8), 0))
+        Boton(enlaces, "Licencias", "info", pequeno=True, comando=lambda: abrir(ARCHIVO_TERCEROS)).pack(side="left", padx=(px(8), 0))
         Boton(enlaces, "Cerrar", pequeno=True, comando=v.destroy).pack(side="right")
 
     # ------------------------------------------------------------ bienvenida

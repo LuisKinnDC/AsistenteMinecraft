@@ -331,6 +331,8 @@ Windows SmartScreen puede avisar de que el programa no es conocido (no tiene fir
 
 ## 12. Licencia y apoyo
 
+Al instalarlo o usarlo aceptas los **[términos y condiciones](TERMINOS.txt)** (el instalador los muestra y hay que aceptarlos para seguir): sin garantía, proyecto no oficial, uso responsable, qué datos salen de tu PC y qué se queda en ella, y donaciones voluntarias.
+
 Luna AI es software libre: puedes usarlo, estudiarlo, modificarlo y compartirlo según la **GNU GPL-3.0** (archivo [`LICENSE`](LICENSE)). Si repartes una versión modificada, también tiene que ser GPL-3.0 con su código.
 
 Usa librerías de terceros con sus propias licencias (MIT, Apache-2.0, LGPL-3.0, la AGPL-3.0 modificada de TikTokLive, que permite expresamente bots de directo…). El instalador incluye la lista completa con sus textos en `LICENCIAS_TERCEROS.txt`, que genera `crear_instalador.py`.

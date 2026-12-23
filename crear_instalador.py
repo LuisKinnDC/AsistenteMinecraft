@@ -94,6 +94,7 @@ def archivos():
         if (RAIZ / "recursos" / f).exists():
             shutil.copy2(RAIZ / "recursos" / f, rec / f)
     shutil.copy2(RAIZ / "LICENSE", DIST / "LICENSE")
+    shutil.copy2(RAIZ / "TERMINOS.txt", DIST / "TERMINOS.txt")
     copiar_arbol(RAIZ / "recursos" / "fuentes", rec / "fuentes")  # fuentes e iconos del panel
     shutil.copy2(RAIZ / ".env.example", DIST / ".env.example")
     # Código del ESP-32 (opcional), sin secretos.h: lleva el nombre y la clave de tu WiFi.
@@ -258,8 +259,11 @@ def nsis():
     setup = TRABAJO / f"LunaAI-Setup-{VERSION_APP}.exe"
     tam_kb = sum(f.stat().st_size for f in DIST.rglob("*") if f.is_file()) // 1024
     script = TRABAJO / "LunaAI.nsi"
+    # La página de términos de NSIS lee bien el texto en UTF-16 (con acentos y eñes).
+    terminos = TRABAJO / "terminos_instalador.txt"
+    terminos.write_text((RAIZ / "TERMINOS.txt").read_text(encoding="utf-8"), encoding="utf-16")
     datos = {"@VERSION@": VERSION_APP, "@DIST@": str(DIST), "@SALIDA@": str(setup), "@ICONO@": str(RAIZ / "recursos" / "luna.ico"),
-             "@TAMKB@": str(tam_kb)}
+             "@TAMKB@": str(tam_kb), "@TERMINOS@": str(terminos)}
     texto = NSI
     for clave, valor in datos.items():
         texto = texto.replace(clave, valor)
@@ -290,7 +294,7 @@ es voluntario y no desbloquea nada.
 
 Proyecto no oficial: no tiene relación con Mojang, Microsoft ni TikTok. La voz y la conexión con TikTok usan
 servicios que no son oficiales y pueden dejar de funcionar si cambian.
-Licencias: LICENSE (Luna AI) y LICENCIAS_TERCEROS.txt (componentes incluidos).
+Términos de uso: TERMINOS.txt. Licencias: LICENSE (Luna AI) y LICENCIAS_TERCEROS.txt (componentes incluidos).
 """
 
 NSI = r"""
@@ -332,6 +336,14 @@ VIAddVersionKey /LANG=1034 "LegalCopyright" "${APP}"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION AccesoEscritorio
 
 !insertmacro MUI_PAGE_WELCOME
+; Términos y condiciones: hay que marcar "Acepto" para poder seguir.
+!define MUI_LICENSEPAGE_CHECKBOX
+!define MUI_LICENSEPAGE_TEXT_TOP "Desplázate para leerlos completos."
+!define MUI_LICENSEPAGE_TEXT_BOTTOM "Para instalar ${APP} tienes que aceptarlos."
+!define MUI_LICENSEPAGE_CHECKBOX_TEXT "Acepto los términos y condiciones"
+!define MUI_PAGE_HEADER_TEXT "Términos y condiciones"
+!define MUI_PAGE_HEADER_SUBTEXT "Léelos antes de instalar ${APP}."
+!insertmacro MUI_PAGE_LICENSE "@TERMINOS@"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
