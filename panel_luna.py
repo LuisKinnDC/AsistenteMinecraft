@@ -49,7 +49,7 @@ ARCHIVO_TERCEROS = RAIZ / "LICENCIAS_TERCEROS.txt"
 # Donaciones voluntarias: Luna es gratis y completa para todos; donar no desbloquea nada.
 DONAR_YAPE_NUMERO = ""  # tu número de Yape, p. ej. "987 654 321"
 DONAR_YAPE_NOMBRE = ""  # el nombre que sale en Yape al donar
-DONAR_PAYPAL = ""  # tu enlace de PayPal, p. ej. "https://paypal.me/tuusuario"
+DONAR_PAYPAL = "https://paypal.me/luiskinndc"
 QR_YAPE = next((p for p in (RAIZ / "recursos" / "yape_qr.png", RECURSOS / "recursos" / "yape_qr.png") if p.exists()), None)
 AVISO_NO_OFICIAL = ("Proyecto gratuito y no oficial: no tiene relación con Mojang, Microsoft ni TikTok. La voz y la conexión "
                     "con TikTok usan servicios que no son oficiales y pueden dejar de funcionar si cambian.")
