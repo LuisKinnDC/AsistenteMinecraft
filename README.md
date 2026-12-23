@@ -10,8 +10,8 @@ Compañera autónoma para **Minecraft Java 26.1 (LAN)**: juega, conversa por voz
  TikTok Live ──► tiktok_luna.py ─┐
  Micrófono  ───► sentidos.py ────┤                   ┌─► Groq    (acciones y charla)
  Altavoces  ◄─── sentidos.py ◄───┼─► bot.js (:8080) ─┼─► Gemini  (TikTok y respaldo)
- Pantalla   ◄─── voice_orb.py ◄──┤        │          └─► Gemma   (respaldo)
- ESP-32S    ◄──► BotMinecraft ───┘        └─► Minecraft (LAN)
+ Pantalla   ◄─── voice_orb.py ◄──┘        │          └─► Gemma   (respaldo)
+                                          └─► Minecraft (LAN)
 ```
 
 | Archivo | Función |
@@ -20,7 +20,6 @@ Compañera autónoma para **Minecraft Java 26.1 (LAN)**: juega, conversa por voz
 | `sentidos-voz/sentidos.py` | Oído (tecla `V`) y voz |
 | `sentidos-voz/voice_orb.py` | Orbe propio (luna con anillo de estrellas) con los subtítulos debajo (ventana capturable) |
 | `sentidos-voz/tiktok_luna.py` | Comentarios `!ia` y regalos |
-| `BotMinecraft/BotMinecraft.ino` | Carita OLED y botón del ESP-32S |
 | `panel_luna.py` | Panel de control: configuración, arranque, conversación y consumo |
 | `skin_luna.py` | Skin de Luna: la obtiene (PNG, URL o jugador) y crea el paquete de recursos |
 | `.env` | Toda la configuración de la PC y las claves |
@@ -56,14 +55,6 @@ Edita `.env` en la raíz (`.env.example` es la plantilla):
 | `TIKTOK_USUARIO` | Tu usuario, sin `@` |
 
 No compartas `.env` ni lo muestres en directo.
-
-### ESP-32S
-
-1. Conecta el OLED: `VCC→3V3`, `GND→GND`, `SDA→GPIO 21`, `SCL→GPIO 22`.
-2. En Arduino IDE instala **Adafruit GFX**, **Adafruit SSD1306** y **WebSockets** (Markus Sattler).
-3. Copia `BotMinecraft/secretos.example.h` como `secretos.h` y pon tu `WIFI_SSID`, `WIFI_CLAVE` e `IP_PC` (la IPv4 que muestra `ipconfig`). `secretos.h` no se sube a GitHub.
-4. Placa **ESP32 Dev Module** → Subir.
-5. Si no conecta, permite Node.js en el Firewall de Windows para redes privadas.
 
 ## 3. Arranque
 
@@ -219,8 +210,6 @@ Una orden nueva con acciones cancela la anterior. Puedes conversar mientras trab
 
 Los colores se cambian al principio de `voice_orb.py` (`LUNA_CLARA`, `LAVANDA`, `CIAN`...).
 
-**Botón BOOT:** toque corto alterna seguir/quieta; mantenerlo más de medio segundo equivale a `V`.
-
 **TikTok:** `!ia <mensaje>` (también `!IA` o `!Ia`). Cola de 5, una petición cada 10 s y prioridad para los regalos. El público solo conversa: sus mensajes nunca producen acciones en tu mundo.
 
 ## 5. Cuotas en directos largos
@@ -249,7 +238,6 @@ Ante un `429`, el proveedor queda en pausa el tiempo que indique la API (o hasta
 |---|---|
 | `EMOCION:NORMAL` / `EMOCION:ALERTA`, `MODO:SEGUIR` / `MODO:QUIETO`, `DECIR:<texto>` | bot → todos |
 | `HABLANDO:1/0`, `ESCUCHANDO:1/0` | sentidos → resto |
-| `PTT:1/0`, `SEGUIR`, `QUIETO` | ESP-32S → bot |
 | `VOZ:<texto>` | sentidos → bot |
 | `TIKTOK:{"usuario","texto"}`, `REGALO:{"usuario","regalo","cantidad"}` | TikTok → bot |
 | `PERSONALIDAD:<modo>:<1-10>`, `RECARGAR_IDENTIDAD`, `BORRAR_MEMORIA` | panel → bot |
