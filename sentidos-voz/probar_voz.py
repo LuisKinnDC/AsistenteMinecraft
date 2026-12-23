@@ -5,27 +5,17 @@ Uso: python probar_voz.py <voz> <tono> <frase>
 import asyncio
 import os
 import sys
-import tempfile
 import time
 
-os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
-import edge_tts
-import pygame
+# El Python incluido en el instalador (embebido) no busca módulos en la carpeta del script: se añade a mano.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import voz_audio
 
 
 async def main(voz, tono, frase):
-    descriptor, ruta = tempfile.mkstemp(prefix="voz_", suffix=".mp3")
-    os.close(descriptor)
-    try:
-        await edge_tts.Communicate(frase, voz, pitch=tono, rate="+5%").save(ruta)
-        pygame.mixer.init()
-        pygame.mixer.music.load(ruta)
-        pygame.mixer.music.play()
-        while pygame.mixer.music.get_busy():
-            time.sleep(0.1)
-        pygame.mixer.music.unload()
-    finally:
-        os.remove(ruta)
+    voz_audio.reproducir(*voz_audio.decodificar(await voz_audio.sintetizar(frase, voz, tono, "+5%")))
+    while voz_audio.sonando():
+        time.sleep(0.1)
 
 
 if __name__ == "__main__":

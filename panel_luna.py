@@ -25,6 +25,8 @@ from tkinter import filedialog, messagebox, ttk
 import psutil
 from PIL import ImageTk
 
+# El Python incluido en el instalador (embebido) no busca módulos en la carpeta del script: se añade a mano.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import skin_luna
 
 # Empaquetado (.exe), el proyecto es la carpeta del .exe; como script, la del archivo.
@@ -2236,17 +2238,21 @@ class Panel:
         self.actualizar_donde()
         self.actualizar_tiktok()
 
-    def guardar_config(self, avisar=True):
-        guardar_env({
+    def valores_config(self):
+        """Lo que se configura en la tarjeta «Configuración» y en «Dónde jugar» (se guarda y se pasa a cada parte)."""
+        return {
             "MC_JUGADOR": self.v_jugador.get().strip(),
             "GROQ_API_KEY": self.v_groq.get().strip(),
             "GROQ_API_KEY_2": self.v_groq2.get().strip(),
             "GEMINI_API_KEY": self.v_gemini.get().strip(),
             "GEMINI_API_KEY_2": self.v_gemini2.get().strip(),
             "TIKTOK_USUARIO": self.v_usuario_tt.get().strip().lstrip("@"),
-            **({"MC_PUERTO": self.v_puerto.get().strip()} if self.v_puerto.get().strip() else {}),
             **self.ajustes_juego(),
-        })
+        }
+
+    def guardar_config(self, avisar=True):
+        puerto = self.v_puerto.get().strip()
+        guardar_env({**self.valores_config(), **({"MC_PUERTO": puerto} if puerto else {})})
         self.chip_tiktok.poner(f"@{self.v_usuario_tt.get().strip().lstrip('@') or '—'}")
         if avisar:
             self.sistema("Configuración guardada en .env")
@@ -2260,22 +2266,10 @@ class Panel:
 
     # ----------------------------------------------------------- arranque
     def entorno(self):
-        env = dict(os.environ)
-        for k in list(env):
-            if k.startswith("MC_") or k in ("GROQ_API_KEY", "GROQ_API_KEY_2", "GEMINI_API_KEY", "GEMINI_API_KEY_2", "TIKTOK_USUARIO"):
-                del env[k]  # manda lo que diga el panel, no variables viejas del sistema
-        env.update({
-            "MC_JUGADOR": self.v_jugador.get().strip(),
-            "GROQ_API_KEY": self.v_groq.get().strip(),
-            "GROQ_API_KEY_2": self.v_groq2.get().strip(),
-            "GEMINI_API_KEY": self.v_gemini.get().strip(),
-            "GEMINI_API_KEY_2": self.v_gemini2.get().strip(),
-            "TIKTOK_USUARIO": self.v_usuario_tt.get().strip().lstrip("@"),
-            **self.ajustes_juego(),
-            "PYTHONIOENCODING": "utf-8",
-            "PYTHONUNBUFFERED": "1",
-        })
-        return env
+        valores = self.valores_config()
+        # Manda lo que diga el panel, no variables viejas del sistema.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("MC_") and k not in valores}
+        return {**env, **valores, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
 
     def lanzar(self, clave, orden, carpeta, con_entrada=False):
         comp = self.componentes[clave]

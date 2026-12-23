@@ -45,7 +45,8 @@ BORDE_PUNTOS = (12, 14, 21)  # los bordes suaves de los puntos se mezclan con es
 UMBRAL_CLAVE = 0.06          # por debajo de esta opacidad, el píxel es transparente
 ANCHO_TEXTO = 1.7   # ancho de la ventana respecto a la esfera (para que quepan los subtítulos)
 ALTO_TEXTO = 0.5    # alto de la zona de subtítulos respecto a la esfera
-FPS = 40
+FPS = 30  # hablando, escuchando o en alerta
+FPS_REPOSO = 20  # en calma gasta menos CPU (la animación es lenta y no se nota)
 OCULTAR_TEXTO_S = 6.0
 
 # Colores del orbe: plata lunar, lavanda y cian (los del panel) y rojo para la alerta.
@@ -644,7 +645,8 @@ class VoiceOrb:
             rgb[opacidad < UMBRAL_CLAVE] = CLAVE  # estos píxeles no se dibujan: se ve lo que hay detrás
         self.foto.paste(Image.fromarray(rgb))
         gastado = (time.monotonic() - ahora) * 1000
-        self.raiz.after(max(1, round(1000 / FPS - gastado)), self.cuadro)
+        fps = FPS_REPOSO if self.estado() in ("NORMAL", "DESCONECTADO") else FPS
+        self.raiz.after(max(1, round(1000 / fps - gastado)), self.cuadro)
 
 
 def main():

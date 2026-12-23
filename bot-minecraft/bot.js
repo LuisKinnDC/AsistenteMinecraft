@@ -17,7 +17,6 @@ const { once } = require('node:events');
 const mineflayer = require('mineflayer');
 const { pathfinder, Movements, goals } = require('mineflayer-pathfinder');
 const collectBlock = require('mineflayer-collectblock').plugin;
-const pvp = require('mineflayer-pvp').plugin;
 const armorManager = require('mineflayer-armor-manager');
 const { loader: autoEat } = require('mineflayer-auto-eat');
 const { Vec3 } = require('vec3');
@@ -26,7 +25,6 @@ const { DatabaseSync } = require('node:sqlite');
 const dgram = require('node:dgram');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
-const { GoogleGenAI, ThinkingLevel } = require('@google/genai');
 
 // ============================================================================
 // 1. CONFIGURACIÓN (se edita en el archivo .env de la raíz del proyecto)
@@ -139,64 +137,9 @@ function indexarRecuerdo(tipo, fecha, texto) {
   db?.prepare('INSERT INTO recuerdos (tipo, fecha, texto) VALUES (?, ?, ?)').run(tipo, fecha, texto);
 }
 
-/** La primera vez, pasa a la base de datos lo que hubiera en memoria_luna.json y lo deja como copia. */
-function migrarDesdeJSON() {
-  if (!fs.existsSync(CONFIG.archivoMemoria)) return;
-  const vacia = ['charla', 'hechos', 'lugares', 'bitacora'].every((t) => db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n === 0);
-  if (!vacia) {
-    fs.renameSync(CONFIG.archivoMemoria, `${CONFIG.archivoMemoria}.migrado`);
-    return;
-  }
-  let datos;
-  try {
-    datos = JSON.parse(fs.readFileSync(CONFIG.archivoMemoria, 'utf8'));
-  } catch (err) {
-    console.error(`[Memoria] No pude leer ${CONFIG.archivoMemoria} para migrarlo: ${err.message}`);
-    return;
-  }
-  const fecha = ahoraTexto();
-  db.exec('BEGIN');
-  try {
-    for (const h of datos.historial || []) {
-      db.prepare('INSERT INTO charla (fecha, rol, texto) VALUES (?, ?, ?)').run(fecha, String(h.rol), String(h.texto));
-      indexarRecuerdo('charla', fecha, `${h.rol}: ${h.texto}`);
-    }
-    for (const b of datos.bitacora || []) {
-      db.prepare('INSERT INTO bitacora (fecha, texto) VALUES (?, ?)').run(fecha, String(b));
-      indexarRecuerdo('accion', fecha, String(b));
-    }
-    for (const h of datos.hechos || []) {
-      if (typeof h?.texto === 'string') db.prepare('INSERT OR IGNORE INTO hechos (fecha, texto, clave) VALUES (?, ?, ?)').run(h.fecha || fecha, h.texto, normalizar(h.texto));
-      if (typeof h?.texto === 'string') indexarRecuerdo('dato', h.fecha || fecha, h.texto);
-    }
-    for (const r of (datos.resumenes || []).filter((x) => typeof x?.texto === 'string')) {
-      db.prepare('INSERT INTO resumenes (fecha, texto) VALUES (?, ?)').run(r.fecha || fecha, r.texto);
-      indexarRecuerdo('resumen', r.fecha || fecha, r.texto);
-    }
-    const valido = (o) => o && [o.x, o.y, o.z].every(Number.isFinite);
-    for (const [nombre, l] of Object.entries(datos.lugares || {})) {
-      if (valido(l)) db.prepare('INSERT OR REPLACE INTO lugares VALUES (?, ?, ?, ?)').run(nombre, l.x, l.y, l.z);
-    }
-    for (const tipo of ['crafting_table', 'furnace']) {
-      for (const e of datos.estaciones?.[tipo] || []) if (valido(e)) db.prepare('INSERT OR IGNORE INTO estaciones VALUES (?, ?, ?, ?)').run(tipo, e.x, e.y, e.z);
-    }
-    for (const [tipo, a] of Object.entries(datos.avistamientos || {})) {
-      if (valido(a)) db.prepare('INSERT OR REPLACE INTO avistamientos VALUES (?, ?, ?, ?, ?)').run(tipo, a.x, a.y, a.z, a.hora || 0);
-    }
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    console.error('[Memoria] Falló la migración; el JSON queda intacto:', err.message);
-    return;
-  }
-  fs.renameSync(CONFIG.archivoMemoria, `${CONFIG.archivoMemoria}.migrado`);
-  console.log(`[Memoria] Pasé ${CONFIG.archivoMemoria} a la base de datos (copia en .migrado).`);
-}
-
 function cargarMemoria() {
   try {
     abrirBaseDatos();
-    migrarDesdeJSON();
   } catch (err) {
     db = null;
     console.error(`[Memoria] No pude abrir ${ARCHIVO_DB} (${err.message}). Esta sesión no se guardará.`);
@@ -1316,16 +1259,70 @@ const PALABRAS_ACCION = [
 ];
 const REGEX_ACCION = new RegExp(`\\b(?:${PALABRAS_ACCION.join('|')})\\b`);
 
-// Un cliente de Google por clave (cada cuenta tiene su propia cuota gratis).
-const clienteGoogle = (clave) => clave
-  ? new GoogleGenAI({
-      apiKey: clave,
-      // Sin reintentos internos: ante un 429 interesa saltar ya al siguiente modelo.
-      httpOptions: { baseUrl: CONFIG.geminiUrl, retryOptions: { attempts: 1 } }
-    })
-  : null;
-const genai = clienteGoogle(CONFIG.geminiKey);
-const genai2 = clienteGoogle(CONFIG.geminiKey2);
+// ------------------------------------------------------------- Combate cuerpo a cuerpo
+// Sustituye a mineflayer-pvp, que arrastraba TypeScript y copias viejas de mineflayer (~75 MB).
+// Persigue al objetivo con el pathfinder y golpea cuando está a tiro, respetando la recarga del arma.
+const GOLPES_POR_SEGUNDO = [
+  [/_sword$/, 1.6], [/^(wooden|stone)_axe$/, 0.8], [/^iron_axe$/, 0.9], [/_axe$/, 1.0], [/_pickaxe$/, 1.2], [/_shovel$/, 1.0],
+  [/^(wooden|golden)_hoe$/, 1.0], [/^stone_hoe$/, 2.0], [/^iron_hoe$/, 3.0], [/_hoe$/, 4.0], [/^trident$/, 1.1], [/^mace$/, 0.6]
+];
+
+function ticksDeRecarga(b) {
+  const nombre = b.heldItem?.name || '';
+  const golpes = GOLPES_POR_SEGUNDO.find(([patron]) => patron.test(nombre))?.[1] ?? 4; // a mano: 4 por segundo
+  return Math.max(1, Math.floor(20 / golpes) + Math.floor(Math.random() * 4) - 2);
+}
+
+async function golpear(b, objetivo) {
+  const escudo = b.inventory.slots[b.getEquipmentDestSlot('off-hand')]?.name === 'shield';
+  if (escudo) {
+    b.deactivateItem();
+    await dormir(100);
+  }
+  if (b.pvp.target !== objetivo) return;
+  await b.lookAt(objetivo.position.offset(0, objetivo.height, 0), true).catch(() => {});
+  if (b.pvp.target !== objetivo) return;
+  b.attack(objetivo);
+  if (escudo) {
+    await dormir(150);
+    if (b.pvp.target === objetivo) b.activateItem(true);
+  }
+}
+
+/** Plugin con la misma forma que mineflayer-pvp: bot.pvp.attack(entidad), .forceStop(), .target, .movements. */
+function pluginCombate(b) {
+  const pvp = { target: null, movements: null, espera: 0, enRango: false, golpeando: false };
+  pvp.forceStop = () => {
+    if (!pvp.target) return;
+    pvp.target = null;
+    b.pathfinder.setGoal(null);
+  };
+  pvp.attack = async (objetivo) => {
+    if (objetivo === pvp.target) return;
+    pvp.forceStop();
+    if (!objetivo) return;
+    Object.assign(pvp, { target: objetivo, espera: 0, enRango: false });
+    if (pvp.movements) b.pathfinder.setMovements(pvp.movements);
+    b.pathfinder.setGoal(new goals.GoalFollow(objetivo, 2), true);
+  };
+  b.on('entityGone', (e) => { if (e === pvp.target) pvp.forceStop(); });
+  b.on('physicsTick', () => {
+    const objetivo = pvp.target;
+    if (!objetivo) return;
+    const distancia = objetivo.position.distanceTo(b.entity.position);
+    if (distancia > 128) return pvp.forceStop();
+    const enRango = distancia <= 3.5;
+    if (enRango && !pvp.enRango) pvp.espera = 0; // acaba de llegar: golpea ya
+    pvp.enRango = enRango;
+    if (--pvp.espera > 0 || !enRango || pvp.golpeando) return;
+    pvp.golpeando = true;
+    golpear(b, objetivo).finally(() => {
+      pvp.golpeando = false;
+      pvp.espera = ticksDeRecarga(b);
+    });
+  });
+  b.pvp = pvp;
+}
 
 class ErrorIA extends Error {
   constructor(mensaje, estado, esperaMs) {
@@ -1414,28 +1411,34 @@ async function llamarGroq(modelo, clave, sistema, contenido, { json = false, car
   return datos.choices?.[0]?.message?.content;
 }
 
-async function llamarGoogle(cliente, modelo, nivel, limiteMs, sistema, contenido, { json = false } = {}) {
-  try {
-    const res = await cliente.models.generateContent({
-      model: modelo,
-      contents: contenido,
-      config: {
-        systemInstruction: sistema,
-        temperature: 0.7,
-        maxOutputTokens: 2048, // incluye los tokens de razonamiento
-        ...(nivel ? { thinkingConfig: { thinkingLevel: nivel } } : {}),
-        ...(json ? { responseMimeType: 'application/json' } : {}),
-        abortSignal: AbortSignal.timeout(limiteMs)
-      }
-    });
-    return res.text;
-  } catch (err) {
-    const texto = String(err.message);
+/** Gemini/Gemma por su API REST (sin el SDK de Google, que pesaba ~30 MB con sus dependencias). Sin reintentos: ante un 429 se salta al siguiente. */
+async function llamarGoogle(clave, modelo, nivel, limiteMs, sistema, contenido, { json = false } = {}) {
+  const base = (CONFIG.geminiUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
+  const cuerpo = {
+    systemInstruction: { parts: [{ text: sistema }] },
+    contents: [{ role: 'user', parts: [{ text: String(contenido) }] }],
+    generationConfig: {
+      temperature: 0.7,
+      maxOutputTokens: 2048, // incluye los tokens de razonamiento
+      ...(nivel ? { thinkingConfig: { thinkingLevel: nivel } } : {}),
+      ...(json ? { responseMimeType: 'application/json' } : {})
+    }
+  };
+  const res = await fetch(`${base}/v1beta/models/${modelo}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': clave },
+    body: JSON.stringify(cuerpo),
+    signal: AbortSignal.timeout(limiteMs)
+  });
+  const texto = await res.text();
+  if (!res.ok) {
     const segundos = /retryDelay\D{1,8}(\d+(?:\.\d+)?)s/.exec(texto);
     // Si se agotó la cuota diaria no tiene sentido reintentar cada minuto.
     const espera = /PerDay/i.test(texto) ? 30 * 60_000 : segundos ? Number(segundos[1]) * 1000 : undefined;
-    throw new ErrorIA(texto.slice(0, 200), err.status, espera);
+    throw new ErrorIA(texto.replace(/\s+/g, ' ').slice(0, 200), res.status, espera);
   }
+  const partes = JSON.parse(texto).candidates?.[0]?.content?.parts || [];
+  return partes.filter((parte) => !parte.thought).map((parte) => parte.text || '').join('');
 }
 
 const PROVEEDORES = {
@@ -1449,10 +1452,10 @@ const PROVEEDORES = {
     )
   ),
   ...Object.fromEntries(
-    [['gemini', genai], ['gemini_2', genai2]].flatMap(([carril, cliente]) => [
-      [carril, { activo: Boolean(cliente), pausaHasta: 0, fallos: 0, llamar: (s, c, o) => llamarGoogle(cliente, MODELO_GEMINI, null, 12_000, s, c, o) }],
-      [carril.replace('gemini', 'gemma'), { activo: Boolean(cliente), pausaHasta: 0, fallos: 0,
-        llamar: (s, c, o) => llamarGoogle(cliente, MODELO_GEMMA, ThinkingLevel.MINIMAL, 25_000, s, c, o) }]
+    [['gemini', CONFIG.geminiKey], ['gemini_2', CONFIG.geminiKey2]].flatMap(([carril, clave]) => [
+      [carril, { activo: Boolean(clave), pausaHasta: 0, fallos: 0, llamar: (s, c, o) => llamarGoogle(clave, MODELO_GEMINI, null, 12_000, s, c, o) }],
+      [carril.replace('gemini', 'gemma'), { activo: Boolean(clave), pausaHasta: 0, fallos: 0,
+        llamar: (s, c, o) => llamarGoogle(clave, MODELO_GEMMA, 'MINIMAL', 25_000, s, c, o) }]
     ])
   )
 };
@@ -5216,6 +5219,8 @@ async function conectarMinecraft() {
     port: puerto,
     username: CONFIG.nombreBot,
     version: CONFIG.mcVersion,
+    // 8 chunks alrededor: le sobra para buscar (como mucho a 80 bloques) y carga menos mapa en memoria que 'far' (12).
+    viewDistance: 'normal',
     ...(CONFIG.mcCuenta === 'microsoft'
       ? {
           auth: 'microsoft',
@@ -5229,7 +5234,7 @@ async function conectarMinecraft() {
       : { auth: 'offline' })
   });
   compatibilidadFabric(bot._client);
-  for (const plugin of [pathfinder, collectBlock, pvp, armorManager, autoEat]) bot.loadPlugin(plugin);
+  for (const plugin of [pathfinder, collectBlock, pluginCombate, armorManager, autoEat]) bot.loadPlugin(plugin);
 
   bot.once('spawn', () => {
     botListo = true;

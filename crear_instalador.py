@@ -1,7 +1,8 @@
 r"""Crea el instalador para compartir (%LOCALAPPDATA%\LunaAI-build\LunaAI-Setup-x.y.z.exe).
 
 Junta en %LOCALAPPDATA%\LunaAI-build\LunaAI todo lo necesario para que funcione en otro PC sin instalar nada:
-  - el panel (Luna AI.exe), bot.js con sus librerías, la voz, el orbe y TikTok,
+  - el panel (se abre con el Python incluido: sin .exe que descomprimir en cada arranque), bot.js con sus
+    librerías, la voz, el orbe y TikTok,
   - Node.js y Python portátiles (runtime/), con las librerías de Python ya instaladas.
 NO incluye tus datos: .env (claves), memoria, sesión de Microsoft ni tu skin.
 
@@ -54,17 +55,61 @@ def copiar_arbol(origen, destino, ignorar=()):
     shutil.copytree(origen, destino, ignore=shutil.ignore_patterns(*ignorar), dirs_exist_ok=True)
 
 
-# ------------------------------------------------------------------ 1. panel
-def panel():
-    paso("Panel (Luna AI.exe)")
-    trabajo = CACHE / "pyinstaller"
-    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile", "--windowed", "--name", "Luna AI",
-                    "--icon", str(RAIZ / "recursos" / "luna.ico"),
-                    "--add-data", f"{RAIZ / 'recursos' / 'luna.ico'};recursos",
-                    "--add-data", f"{RAIZ / 'recursos' / 'luna.png'};recursos",
-                    "--hidden-import", "websockets.sync.client",
-                    "--distpath", str(DIST), "--workpath", str(trabajo / "build"), "--specpath", str(trabajo),
-                    str(RAIZ / "panel_luna.py")], check=True, capture_output=True)
+# ------------------------------------------------------------------ 1. limpieza (lo que no se usa al ejecutar)
+# Solo se quita lo que nunca se carga: tipos de TypeScript, mapas, documentación, tests, cabeceras de C...
+# Ojo: "typings" NO se quita (prismarine-nbt guarda ahí código que sí se ejecuta).
+NODE_SOBRA_CARPETAS = {"test", "tests", "__tests__", "docs", "doc", "example", "examples", ".github",
+                       "benchmark", "benchmarks", "coverage"}
+NODE_SOBRA_ARCHIVOS = (".d.ts", ".d.mts", ".d.cts", ".map", ".ts", ".md", ".markdown", ".yml", ".yaml")
+PY_SOBRA_CARPETAS = {"tests"}
+PY_SOBRA_ARCHIVOS = (".pyi", ".pxd", ".pyx", ".lib", ".h")
+# Herramientas de onnxruntime para convertir modelos (Whisper solo usa su motor) y el acelerador de descargas
+# opcional de Hugging Face (sin él descarga igual, por HTTP).
+PY_SOBRA_PAQUETES = ("onnxruntime/transformers", "onnxruntime/quantization", "onnxruntime/tools", "hf_xet")
+
+
+def es_licencia(f):
+    return f.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE"))
+
+
+def podar(raiz, carpetas, extensiones):
+    """Borra carpetas y archivos que no se usan al ejecutar (nunca las licencias). Devuelve los MB quitados."""
+    quitado = 0
+    for ruta in sorted(raiz.rglob("*"), key=lambda r: -len(r.parts)):
+        if not ruta.exists() or es_licencia(ruta):
+            continue
+        if ruta.is_dir() and ruta.name in carpetas:
+            quitado += sum(f.stat().st_size for f in ruta.rglob("*") if f.is_file())
+            shutil.rmtree(ruta)
+        elif ruta.is_file() and ruta.name.endswith(extensiones):
+            quitado += ruta.stat().st_size
+            ruta.unlink()
+    return quitado / 2**20
+
+
+def podar_minecraft_data(modulos):
+    """Del enorme paquete minecraft-data deja solo los datos de Java 1.13+ que de verdad se cargan."""
+    import json
+    base = modulos / "minecraft-data" / "minecraft-data"
+    datos = base / "data"
+    # Bedrock (369 MB): el bot es solo para Java; bedrock/common sí se lee al arrancar.
+    for carpeta in (datos / "bedrock").iterdir():
+        if carpeta.is_dir() and carpeta.name != "common":
+            shutil.rmtree(carpeta)
+    # Carpetas de Java que no usa ninguna versión soportada (1.13 o superior).
+    rutas = json.loads((datos / "dataPaths.json").read_text(encoding="utf-8"))["pc"]
+    protocolos = json.loads((datos / "pc" / "common" / "protocolVersions.json").read_text(encoding="utf-8"))
+    minimo = next(v["version"] for v in protocolos if v["minecraftVersion"] == "1.13")
+    soportadas = {v["minecraftVersion"] for v in protocolos if v["version"] >= minimo}
+    usadas = {destino.split("/", 1)[1] for version, tipos in rutas.items() if version in soportadas for destino in tipos.values()}
+    for carpeta in (datos / "pc").iterdir():
+        if carpeta.is_dir() and carpeta.name != "common" and carpeta.name not in usadas:
+            shutil.rmtree(carpeta)
+    # Fuente del protocolo (solo se usa para generar protocol.json; commands.json sí se carga al conectar).
+    for f in (datos / "pc").rglob("proto.yml"):
+        f.unlink()
+    for carpeta in ("tools", "doc"):  # "schemas" se queda: index.js de minecraft-data la carga
+        shutil.rmtree(base / carpeta, ignore_errors=True)
 
 
 # ------------------------------------------------------------------ 2. archivos del proyecto
@@ -74,18 +119,17 @@ def archivos():
     bot.mkdir(parents=True, exist_ok=True)
     for f in ("bot.js", "package.json"):
         shutil.copy2(RAIZ / "bot-minecraft" / f, bot / f)
-    # Los datos de cada versión de Minecraft Bedrock (369 MB) no se usan: el bot es solo para Java y se cargan
-    # bajo demanda. bedrock/common sí se lee al arrancar (minecraft-data), así que se conserva.
+    for f in ("panel_luna.py", "skin_luna.py"):  # el panel se abre con el Python incluido (pythonw)
+        shutil.copy2(RAIZ / f, DIST / f)
     print("  copiando node_modules…")
-    copiar_arbol(RAIZ / "bot-minecraft" / "node_modules", bot / "node_modules", ignorar=(".cache", ".pnpm-debug.log"))
-    bedrock = bot / "node_modules" / "minecraft-data" / "minecraft-data" / "data" / "bedrock"
-    for carpeta in bedrock.iterdir():
-        if carpeta.is_dir() and carpeta.name != "common":
-            shutil.rmtree(carpeta)
+    modulos = bot / "node_modules"
+    copiar_arbol(RAIZ / "bot-minecraft" / "node_modules", modulos, ignorar=(".cache", ".pnpm-debug.log", ".bin"))
+    podar_minecraft_data(modulos)
+    print(f"  quitados {podar(modulos, NODE_SOBRA_CARPETAS, NODE_SOBRA_ARCHIVOS):.0f} MB más que no se usan al ejecutar")
 
     voz = DIST / "sentidos-voz"
     voz.mkdir(exist_ok=True)
-    for f in ("sentidos.py", "voice_orb.py", "tiktok_luna.py", "probar_voz.py", "requirements.txt"):
+    for f in ("sentidos.py", "voice_orb.py", "tiktok_luna.py", "probar_voz.py", "voz_audio.py", "requirements.txt"):
         shutil.copy2(RAIZ / "sentidos-voz" / f, voz / f)
 
     rec = DIST / "recursos"
@@ -149,6 +193,15 @@ def python():
                     "--target", str(destino / "Lib" / "site-packages"), "-c", str(restricciones),
                     "-r", str(RAIZ / "sentidos-voz" / "requirements.txt")],
                    check=True)
+    sitio = destino / "Lib" / "site-packages"
+    quitado = 0
+    for paquete in PY_SOBRA_PAQUETES:
+        for ruta in [sitio / paquete, *sitio.glob(f"{paquete}-*.dist-info")]:  # sin su dist-info, nadie lo cree instalado
+            if ruta.exists():
+                quitado += sum(f.stat().st_size for f in ruta.rglob("*") if f.is_file()) / 2**20
+                shutil.rmtree(ruta)
+    quitado += podar(sitio, PY_SOBRA_CARPETAS, PY_SOBRA_ARCHIVOS)
+    print(f"  quitados {quitado:.0f} MB que no se usan al ejecutar")
 
 
 # ------------------------------------------------------------------ 5. licencias de terceros
@@ -328,8 +381,12 @@ VIAddVersionKey /LANG=1034 "LegalCopyright" "${APP}"
 !define MUI_ICON "@ICONO@"
 !define MUI_UNICON "@ICONO@"
 !define MUI_ABORTWARNING
-!define MUI_FINISHPAGE_RUN "$INSTDIR\Luna AI.exe"
+!define PANEL '"$INSTDIR\runtime\python\pythonw.exe"'
+!define PANEL_ARG '"$INSTDIR\panel_luna.py"'
+!define ICONO_APP "$INSTDIR\recursos\luna.ico"
+!define MUI_FINISHPAGE_RUN ""
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir ${APP}"
+!define MUI_FINISHPAGE_RUN_FUNCTION AbrirLuna
 ; La casilla extra de la última página se usa para el acceso directo del escritorio.
 !define MUI_FINISHPAGE_SHOWREADME ""
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Crear un acceso directo en el escritorio"
@@ -351,8 +408,12 @@ VIAddVersionKey /LANG=1034 "LegalCopyright" "${APP}"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Spanish"
 
+Function AbrirLuna
+  Exec '${PANEL} ${PANEL_ARG}'
+FunctionEnd
+
 Function AccesoEscritorio
-  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\Luna AI.exe"
+  CreateShortcut "$DESKTOP\${APP}.lnk" ${PANEL} '${PANEL_ARG}' "${ICONO_APP}"
 FunctionEnd
 
 Section "Luna AI" SecPrincipal
@@ -361,13 +422,13 @@ Section "Luna AI" SecPrincipal
   SetOverwrite on
   File /r "@DIST@\*.*"
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
-  CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\Luna AI.exe"
+  CreateShortcut "$SMPROGRAMS\${APP}.lnk" ${PANEL} '${PANEL_ARG}' "${ICONO_APP}"
   WriteRegStr HKCU "Software\LunaAI" "Carpeta" "$INSTDIR"
   ; Aparece en Configuración > Aplicaciones para desinstalarlo.
   WriteRegStr HKCU "${CLAVE_DESINSTALAR}" "DisplayName" "${APP}"
   WriteRegStr HKCU "${CLAVE_DESINSTALAR}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${CLAVE_DESINSTALAR}" "Publisher" "${APP}"
-  WriteRegStr HKCU "${CLAVE_DESINSTALAR}" "DisplayIcon" "$INSTDIR\Luna AI.exe"
+  WriteRegStr HKCU "${CLAVE_DESINSTALAR}" "DisplayIcon" "${ICONO_APP}"
   WriteRegStr HKCU "${CLAVE_DESINSTALAR}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${CLAVE_DESINSTALAR}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
   WriteRegDWORD HKCU "${CLAVE_DESINSTALAR}" "NoModify" 1
@@ -382,7 +443,7 @@ Section "Uninstall"
   DeleteRegKey HKCU "Software\LunaAI"
   ; Se borra también lo creado al usarlo (claves, memoria, sesión de Microsoft): no deja datos personales.
   ; Solo si la carpeta es de verdad la de Luna, para no borrar nada más si se eligió otra.
-  IfFileExists "$INSTDIR\Luna AI.exe" 0 +2
+  IfFileExists "$INSTDIR\panel_luna.py" 0 +2
     RMDir /r "$INSTDIR"
 SectionEnd
 """
@@ -393,7 +454,6 @@ if __name__ == "__main__":
         sys.exit("Ejecútalo con Python 3.13:  py -3.13 crear_instalador.py")
     shutil.rmtree(DIST, ignore_errors=True)
     DIST.mkdir(parents=True, exist_ok=True)
-    panel()
     archivos()
     node()
     python()

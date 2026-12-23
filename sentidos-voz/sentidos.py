@@ -1,4 +1,4 @@
-"""Luna AI - Oído (faster-whisper, Push-to-Talk) y voz (edge-tts + pygame).
+"""Luna AI - Oído (faster-whisper, Push-to-Talk) y voz (edge-tts, reproducida con sounddevice).
 
 Mantén presionada la tecla V (o el botón BOOT del ESP-32S) para hablar.
 Si el asistente está hablando, presionar V lo interrumpe.
@@ -8,21 +8,21 @@ import asyncio
 import os
 import re
 import sys
-import tempfile
 import threading
 import time
 from collections import deque
 
-os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
-
 import ctypes
 
-import edge_tts
 import numpy as np
-import pygame
+import psutil
 import sounddevice as sd
 import websockets
 from faster_whisper import WhisperModel
+
+# El Python incluido en el instalador (embebido) no busca módulos en la carpeta del script: se añade a mano.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import voz_audio
 
 # ---------------------------------------------------------------- Configuración
 URI_BOT = os.environ.get("LUNA_WS", "ws://localhost:8080")
@@ -42,7 +42,20 @@ VOZ = os.environ.get("ASISTENTE_VOZ", "").strip() or ("es-MX-JorgeNeural" if ES_
 # La voz de Luna (Dalia) va un poco más aguda; las demás, con su tono natural salvo que se pida otro.
 TONO = os.environ.get("ASISTENTE_TONO", "").strip() or ("+18Hz" if VOZ == "es-MX-DaliaNeural" else "+0Hz")
 VELOCIDAD = "+5%"
-MODELO_WHISPER = "small"
+
+
+def elegir_whisper():
+    """small en PCs con 12 GB o más y 6+ núcleos; base en los demás (unas 3 veces más rápido y ~250 MB menos de RAM).
+    Se puede forzar con LUNA_WHISPER=tiny|base|small en .env."""
+    pedido = os.environ.get("LUNA_WHISPER", "").strip().lower()
+    if pedido in ("tiny", "base", "small", "medium"):
+        return pedido
+    return "small" if psutil.virtual_memory().total >= 12 * 2**30 and NUCLEOS >= 6 else "base"
+
+
+NUCLEOS = psutil.cpu_count(logical=False) or 2
+HILOS_WHISPER = max(1, min(4, NUCLEOS - 1))  # deja al menos un núcleo libre para Minecraft
+MODELO_WHISPER = elegir_whisper()
 DISPOSITIVO_WHISPER = "cpu"  # "cuda" si tienes las librerías CUDA de NVIDIA
 PRECISION_WHISPER = "int8"  # "float16" con cuda
 
@@ -109,8 +122,9 @@ class Sentidos:
         self.hay_frases = asyncio.Event()
         self.grabando = False
         self.microfono = Microfono()
-        print(f"[Oído] Cargando faster-whisper '{MODELO_WHISPER}'...")
-        self.whisper = WhisperModel(MODELO_WHISPER, device=DISPOSITIVO_WHISPER, compute_type=PRECISION_WHISPER)
+        print(f"[Oído] Cargando faster-whisper '{MODELO_WHISPER}' ({HILOS_WHISPER} hilos)...")
+        self.whisper = WhisperModel(MODELO_WHISPER, device=DISPOSITIVO_WHISPER, compute_type=PRECISION_WHISPER,
+                                    cpu_threads=HILOS_WHISPER)
 
     async def enviar(self, mensaje):
         """Envía si hay conexión; una caída no debe interrumpir la voz ni el micrófono."""
@@ -169,26 +183,18 @@ class Sentidos:
 
     async def hablar(self, texto):
         self.interrumpir.clear()
-        descriptor, ruta = tempfile.mkstemp(prefix="luna_", suffix=".mp3")
-        os.close(descriptor)
+        mp3 = await asyncio.wait_for(voz_audio.sintetizar(texto, VOZ, TONO, VELOCIDAD), timeout=15)
+        if self.interrumpir.is_set() or not mp3:
+            return
+        print(f"[Luna] {texto}")
+        voz_audio.reproducir(*voz_audio.decodificar(mp3))
+        await self.enviar("HABLANDO:1")  # justo al sonar, para que el orbe vaya sincronizado
         try:
-            voz = edge_tts.Communicate(texto, VOZ, pitch=TONO, rate=VELOCIDAD)
-            await asyncio.wait_for(voz.save(ruta), timeout=15)
-            if self.interrumpir.is_set():
-                return
-            print(f"[Luna] {texto}")
-            pygame.mixer.music.load(ruta)
-            pygame.mixer.music.play()
-            await self.enviar("HABLANDO:1")  # justo al sonar, para que el orbe vaya sincronizado
-            try:
-                while pygame.mixer.music.get_busy() and not self.interrumpir.is_set():
-                    await asyncio.sleep(0.03)
-            finally:
-                pygame.mixer.music.stop()
-                pygame.mixer.music.unload()
-                await self.enviar("HABLANDO:0")
+            while voz_audio.sonando() and not self.interrumpir.is_set():
+                await asyncio.sleep(0.03)
         finally:
-            os.unlink(ruta)
+            voz_audio.detener()
+            await self.enviar("HABLANDO:0")
 
     # ---------------------------------------------------------------------- Oído
     def presionado(self):
@@ -242,7 +248,6 @@ class Sentidos:
 
 
 async def main():
-    pygame.mixer.init()
     await Sentidos().ejecutar()
 
 

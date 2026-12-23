@@ -1,7 +1,6 @@
 edge-tts>=7.4
 faster-whisper>=1.2
 numpy>=2.0
-pygame>=2.6
 python-dotenv>=1.0
 sounddevice>=0.5
 TikTokLive>=7.0,<8
