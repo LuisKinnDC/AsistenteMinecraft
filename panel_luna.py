@@ -43,6 +43,16 @@ NODE_INCLUIDO = RAIZ / "runtime" / "node" / "node.exe"
 PYTHON_INCLUIDO = RAIZ / "runtime" / "python" / "python.exe"
 ARCHIVO_DB = CARPETA_BOT / "memoria_luna.db"
 URI_BOT = "ws://localhost:8080"
+VERSION = "1.1.0"  # crear_instalador.py la lee de aquí
+REPOSITORIO = "https://github.com/LuisKinnDC/AsistenteMinecraft"
+ARCHIVO_TERCEROS = RAIZ / "LICENCIAS_TERCEROS.txt"
+# Donaciones voluntarias: Luna es gratis y completa para todos; donar no desbloquea nada.
+DONAR_YAPE_NUMERO = ""  # tu número de Yape, p. ej. "987 654 321"
+DONAR_YAPE_NOMBRE = ""  # el nombre que sale en Yape al donar
+DONAR_PAYPAL = ""  # tu enlace de PayPal, p. ej. "https://paypal.me/tuusuario"
+QR_YAPE = next((p for p in (RAIZ / "recursos" / "yape_qr.png", RECURSOS / "recursos" / "yape_qr.png") if p.exists()), None)
+AVISO_NO_OFICIAL = ("Proyecto gratuito y no oficial: no tiene relación con Mojang, Microsoft ni TikTok. La voz y la conexión "
+                    "con TikTok usan servicios que no son oficiales y pueden dejar de funcionar si cambian.")
 SIN_VENTANA = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 
@@ -905,6 +915,94 @@ class Panel:
     def separador(self, padre, arriba=12, abajo=12):
         tk.Frame(padre, bg=C.borde, height=1).pack(fill="x", pady=(px(arriba), px(abajo)))
 
+    # ------------------------------------------------------------ apoyar y acerca de
+    def apoyar(self):
+        """Donaciones voluntarias (Yape y PayPal), licencia y aviso de proyecto no oficial."""
+        if getattr(self, "ventana_apoyo", None) is not None and self.ventana_apoyo.winfo_exists():
+            self.ventana_apoyo.deiconify()
+            self.ventana_apoyo.lift()
+            return
+        v = self.ventana_apoyo = tk.Toplevel(self.raiz, bg=C.fondo)
+        v.title("Apoyar el proyecto")
+        v.resizable(False, False)
+        if ICONO:
+            try:
+                v.iconbitmap(str(ICONO))
+            except tk.TclError:
+                pass
+        tarjeta = Caja(v, relleno=24)
+        tarjeta.pack(padx=px(24), pady=px(24))
+        caja = tarjeta.cuerpo
+        ancho = px(440)
+        tk.Frame(caja, bg=C.tarjeta, width=ancho, height=0).pack()
+
+        cab = tk.Frame(caja, bg=C.tarjeta)
+        cab.pack(fill="x")
+        logo = tk.Frame(cab, bg=C.peligro_cont, width=px(40), height=px(40))
+        logo.pack_propagate(False)
+        tk.Label(logo, text=ic("favorite") or "♥", bg=C.peligro_cont, fg=C.sobre_peligro_cont, font=F["ico_xl"]).pack(expand=True)
+        logo.pack(side="left", anchor="n", padx=(0, px(12)))
+        textos = tk.Frame(cab, bg=C.tarjeta)
+        textos.pack(side="left", fill="x", expand=True)
+        self.etiqueta(textos, "Apoya el proyecto", "titular_lg", C.texto).pack(anchor="w")
+        self.etiqueta(textos, "Gratis y completo para todos", "cuerpo_sm").pack(anchor="w", pady=(px(4), 0))
+        self.separador(caja, 16, 14)
+        self.etiqueta(caja, "Si te gusta y quieres que siga mejorando, puedes apoyar con lo que quieras. Donar es "
+                            "voluntario y no desbloquea nada: todos tienen todo.", "cuerpo_sm", C.texto,
+                      wraplength=ancho).pack(anchor="w")
+
+        hay_yape = bool(QR_YAPE or DONAR_YAPE_NUMERO)
+        if hay_yape:
+            bloque = Caja(caja, fondo=C.hundido, radio=8, relleno=14)
+            bloque.pack(fill="x", pady=(px(14), 0))
+            b = bloque.cuerpo
+            self.etiqueta(b, "Yape", "titular", C.primario).pack(anchor="w")
+            if QR_YAPE:
+                try:
+                    from PIL import Image
+                    imagen = Image.open(QR_YAPE)
+                    imagen.thumbnail((px(200), px(200)))
+                    self.foto_yape = ImageTk.PhotoImage(imagen)
+                    tk.Label(b, image=self.foto_yape, bg=C.hundido, bd=0).pack(pady=(px(10), 0))
+                except Exception:  # imagen dañada: queda el número
+                    pass
+            if DONAR_YAPE_NUMERO:
+                fila = tk.Frame(b, bg=C.hundido)
+                fila.pack(fill="x", pady=(px(10), 0))
+                datos = tk.Frame(fila, bg=C.hundido)
+                datos.pack(side="left", fill="x", expand=True)
+                self.etiqueta(datos, DONAR_YAPE_NUMERO, "mono", C.texto).pack(anchor="w")
+                if DONAR_YAPE_NOMBRE:
+                    self.etiqueta(datos, DONAR_YAPE_NOMBRE, "cuerpo_sm").pack(anchor="w")
+
+                def copiar():
+                    v.clipboard_clear()
+                    v.clipboard_append(DONAR_YAPE_NUMERO.replace(" ", ""))
+                    self.sistema("Número de Yape copiado.")
+
+                Boton(fila, "Copiar número", comando=copiar, pequeno=True).pack(side="right")
+        if DONAR_PAYPAL:
+            Boton(caja, "Donar con PayPal", "open_in_new", variante="primario", lleno=True,
+                  comando=lambda: webbrowser.open(DONAR_PAYPAL)).pack(fill="x", pady=(px(12), 0))
+        if not hay_yape and not DONAR_PAYPAL:
+            self.etiqueta(caja, "Los datos para donar se añadirán pronto.", "cuerpo_sm", C.contorno).pack(anchor="w", pady=(px(12), 0))
+
+        self.separador(caja, 18, 14)
+        self.etiqueta(caja, f"Luna AI {VERSION} · código abierto (GPL-3.0)", "cuerpo_sm", C.texto).pack(anchor="w")
+        self.etiqueta(caja, AVISO_NO_OFICIAL, "cuerpo_sm", wraplength=ancho).pack(anchor="w", pady=(px(6), 0))
+        enlaces = tk.Frame(caja, bg=C.tarjeta)
+        enlaces.pack(fill="x", pady=(px(14), 0))
+
+        def terceros():
+            if ARCHIVO_TERCEROS.exists():
+                os.startfile(ARCHIVO_TERCEROS)
+            else:
+                webbrowser.open(REPOSITORIO)
+
+        Boton(enlaces, "Código fuente", "link", pequeno=True, comando=lambda: webbrowser.open(REPOSITORIO)).pack(side="left")
+        Boton(enlaces, "Licencias de terceros", "info", pequeno=True, comando=terceros).pack(side="left", padx=(px(8), 0))
+        Boton(enlaces, "Cerrar", pequeno=True, comando=v.destroy).pack(side="right")
+
     # ------------------------------------------------------------ bienvenida
     def necesita_bienvenida(self):
         env = leer_env()
@@ -1050,6 +1148,7 @@ class Panel:
         self.btn_iniciar.pack(side="right", padx=(0, px(12)))
         self.insignia = Pildora(derecha, f"{g('Apagada', 'Apagado')}", punto=C.contorno)
         self.insignia.pack(side="right", padx=(0, px(12)))
+        Boton(derecha, "Apoyar", "favorite", color_icono=C.peligro, comando=self.apoyar).pack(side="right", padx=(0, px(12)))
 
         cuerpo = tk.Frame(self.raiz, bg=C.fondo)
         cuerpo.pack(fill="both", expand=True, padx=px(16), pady=px(16))

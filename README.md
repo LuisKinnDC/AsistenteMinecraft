@@ -2,6 +2,10 @@
 
 Compañera autónoma para **Minecraft Java 26.1 (LAN)**: juega, conversa por voz, recuerda lugares y responde al chat de TikTok Live.
 
+**Gratis y de código abierto (GPL-3.0).** Si te gusta, puedes apoyar el proyecto con Yape o PayPal desde el botón **Apoyar** del panel: es voluntario y no desbloquea nada.
+
+> Proyecto no oficial: no tiene relación con Mojang, Microsoft ni TikTok. La voz (edge-tts) y la conexión con TikTok (TikTokLive) usan servicios que no son oficiales y pueden dejar de funcionar si cambian.
+
 ```
  TikTok Live ──► tiktok_luna.py ─┐
  Micrófono  ───► sentidos.py ────┤                   ┌─► Groq    (acciones y charla)
@@ -318,3 +322,11 @@ Windows SmartScreen puede avisar de que el programa no es conocido (no tiene fir
 - Si baja mucho buscando materiales, puede no encontrar el camino de vuelta a un lugar mucho más alto. Pídele que te siga o búscala.
 - Si cancelas una orden mientras está subida a una torre, los bloques de esa torre se quedan puestos.
 - No usa un horno que ya tenga algo dentro, para no estropear lo tuyo.
+
+## 12. Licencia y apoyo
+
+Luna AI es software libre: puedes usarlo, estudiarlo, modificarlo y compartirlo según la **GNU GPL-3.0** (archivo [`LICENSE`](LICENSE)). Si repartes una versión modificada, también tiene que ser GPL-3.0 con su código.
+
+Usa librerías de terceros con sus propias licencias (MIT, Apache-2.0, LGPL-3.0, la AGPL-3.0 modificada de TikTokLive, que permite expresamente bots de directo…). El instalador incluye la lista completa con sus textos en `LICENCIAS_TERCEROS.txt`, que genera `crear_instalador.py`.
+
+**Apoyar:** botón **Apoyar** del panel (Yape o PayPal). Donar es voluntario y no desbloquea nada: todos tienen Luna completa.

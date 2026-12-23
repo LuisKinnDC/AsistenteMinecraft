@@ -24,7 +24,8 @@ RAIZ = Path(__file__).resolve().parent
 TRABAJO = Path(os.environ.get("LOCALAPPDATA", RAIZ)) / "LunaAI-build"
 DIST = TRABAJO / "LunaAI"
 CACHE = TRABAJO / "descargas"
-VERSION_APP = "1.1.0"
+# La versión se lee del panel (una sola fuente).
+VERSION_APP = re.search(r'^VERSION = "([^"]+)"', (RAIZ / "panel_luna.py").read_text(encoding="utf-8"), re.M).group(1)
 NODE_VERSION = "v24.22.1"
 PY = sys.version_info  # el Python embebido debe ser exactamente esta versión (las librerías se copian de aquí)
 PY_VERSION = f"{PY.major}.{PY.minor}.{PY.micro}"
@@ -89,8 +90,10 @@ def archivos():
 
     rec = DIST / "recursos"
     rec.mkdir(exist_ok=True)
-    for f in ("luna.ico", "luna.png"):  # la skin personal (skin_luna.png) no se reparte
-        shutil.copy2(RAIZ / "recursos" / f, rec / f)
+    for f in ("luna.ico", "luna.png", "yape_qr.png"):  # la skin personal (skin_luna.png) no se reparte
+        if (RAIZ / "recursos" / f).exists():
+            shutil.copy2(RAIZ / "recursos" / f, rec / f)
+    shutil.copy2(RAIZ / "LICENSE", DIST / "LICENSE")
     copiar_arbol(RAIZ / "recursos" / "fuentes", rec / "fuentes")  # fuentes e iconos del panel
     shutil.copy2(RAIZ / ".env.example", DIST / ".env.example")
     # Código del ESP-32 (opcional), sin secretos.h: lleva el nombre y la clave de tu WiFi.
@@ -115,6 +118,8 @@ def node():
     with zipfile.ZipFile(zip_node) as z:
         miembro = next(n for n in z.namelist() if n.endswith("/node.exe"))
         (destino / "node.exe").write_bytes(z.read(miembro))
+        licencia = next(n for n in z.namelist() if n.count("/") == 1 and n.endswith("/LICENSE"))
+        (destino / "LICENSE").write_bytes(z.read(licencia))
 
 
 # ------------------------------------------------------------------ 4. Python portátil
@@ -145,7 +150,104 @@ def python():
                    check=True)
 
 
-# ------------------------------------------------------------------ 5. instalador
+# ------------------------------------------------------------------ 5. licencias de terceros
+# Paquetes que no declaran la licencia en el paquete instalado (comprobado en su repositorio).
+SIN_ARCHIVO = {"EulerApiSdk": "MIT (según su repositorio github.com/EulerStream/Euler-Api-Sdk)"}
+NOMBRES_LICENCIA = ("LICENSE", "LICENCE", "COPYING", "LICENSE-MIT", "LICENSE.MIT")
+
+
+def textos_de_licencia(carpeta):
+    """Textos de los archivos LICENSE/COPYING de una carpeta de paquete."""
+    textos = []
+    for f in sorted(carpeta.iterdir()) if carpeta.is_dir() else []:
+        if f.is_file() and f.name.upper().split(".")[0] in NOMBRES_LICENCIA or f.is_file() and f.name.upper().startswith("LICENSE"):
+            try:
+                textos.append(f.read_text(encoding="utf-8", errors="replace").strip())
+            except OSError:
+                pass
+    return textos
+
+
+def licencia_npm(datos):
+    lic = datos.get("license") or datos.get("licenses") or "sin declarar"
+    if isinstance(lic, dict):
+        lic = lic.get("type", "sin declarar")
+    if isinstance(lic, list):
+        lic = " OR ".join(l.get("type", "?") if isinstance(l, dict) else str(l) for l in lic)
+    return str(lic)
+
+
+def licencias():
+    """LICENCIAS_TERCEROS.txt: cada componente incluido con su licencia y el texto completo de cada licencia."""
+    import json
+    paso("Licencias de terceros")
+    componentes = {}  # (nombre, versión) -> (licencia, [textos])
+
+    # Node.js y Python
+    componentes[("Node.js", NODE_VERSION)] = ("MIT y otras (ver texto)", textos_de_licencia(DIST / "runtime" / "node"))
+    py_lic = DIST / "runtime" / "python" / "LICENSE.txt"
+    componentes[("Python", PY_VERSION)] = ("PSF-2.0", [py_lic.read_text(encoding="utf-8", errors="replace").strip()] if py_lic.exists() else [])
+
+    # Librerías de Python incluidas
+    for info in sorted((DIST / "runtime" / "python" / "Lib" / "site-packages").glob("*.dist-info")):
+        meta = (info / "METADATA").read_text(encoding="utf-8", errors="replace") if (info / "METADATA").exists() else ""
+        campo = lambda clave: next((l.split(":", 1)[1].strip() for l in meta.splitlines() if l.startswith(clave + ":")), "")
+        lic = campo("License-Expression") or campo("License") or ""
+        if not lic or len(lic) > 80:  # algunos paquetes ponen el texto entero en "License"
+            clasif = [l.split("::")[-1].strip() for l in meta.splitlines() if l.startswith("Classifier: License ::")]
+            lic = ", ".join(clasif) or (lic[:80] + "…" if lic else "sin declarar")
+        textos = textos_de_licencia(info / "licenses") + textos_de_licencia(info)
+        nombre = campo("Name") or info.name
+        lic = SIN_ARCHIVO.get(nombre, lic) if lic == "sin declarar" else lic
+        componentes[(nombre, campo("Version"))] = (lic, textos)
+
+    # Paquetes de Node (bot-minecraft): con pnpm aparecen repetidos; se cuentan una vez por nombre y versión.
+    for pj in (DIST / "bot-minecraft" / "node_modules").rglob("package.json"):
+        partes = pj.parent.parts
+        if "node_modules" not in partes[-3:-1]:  # solo la raíz de cada paquete (node_modules/x o node_modules/@s/x)
+            continue
+        try:
+            datos = json.loads(pj.read_text(encoding="utf-8", errors="replace"))
+        except ValueError:
+            continue
+        if not datos.get("name") or not datos.get("version"):
+            continue
+        clave = (datos["name"], datos["version"])
+        if clave not in componentes:
+            componentes[clave] = (licencia_npm(datos), textos_de_licencia(pj.parent))
+
+    # Agrupa los textos iguales para no repetirlos cientos de veces.
+    grupos = {}
+    for (nombre, version), (lic, textos) in sorted(componentes.items(), key=lambda kv: kv[0][0].lower()):
+        for texto in textos or [""]:
+            grupos.setdefault(texto, []).append(f"{nombre} {version}".strip())
+    lineas = [
+        f"LICENCIAS DE TERCEROS - Luna AI {VERSION_APP}",
+        "=" * 60,
+        "Luna AI es software libre bajo la licencia GPL-3.0 (archivo LICENSE).",
+        "Incluye los siguientes componentes de terceros, cada uno con su propia licencia.",
+        "Las fuentes del panel tienen sus licencias en recursos/fuentes/LICENCIAS.txt.",
+        "El modelo de voz Whisper no va incluido: se descarga la primera vez que se usa el micrófono.",
+        "",
+        AVISO,
+        "",
+        f"RESUMEN ({len(componentes)} componentes)",
+        "-" * 60,
+    ]
+    lineas += [f"  {n} {v}: {lic}" for (n, v), (lic, _t) in sorted(componentes.items(), key=lambda kv: kv[0][0].lower())]
+    lineas += ["", "", "TEXTOS DE LAS LICENCIAS", "=" * 60]
+    for texto, quienes in sorted(grupos.items(), key=lambda kv: (kv[0] == "", kv[1][0].lower())):
+        lineas += ["", "-" * 60, "Usado por: " + ", ".join(quienes), "-" * 60]
+        lineas.append(texto or "(El paquete no trae archivo de licencia; ver la licencia declarada en el resumen.)")
+    (DIST / "LICENCIAS_TERCEROS.txt").write_text("\n".join(lineas) + "\n", encoding="utf-8")
+    print(f"  {len(componentes)} componentes, {len(grupos)} textos distintos")
+
+
+AVISO = ("Proyecto gratuito y no oficial: no tiene relación con Mojang, Microsoft ni TikTok. La voz (edge-tts) y la "
+         "conexión con TikTok (TikTokLive) usan servicios que no son oficiales y pueden dejar de funcionar si cambian.")
+
+
+# ------------------------------------------------------------------ 6. instalador
 def nsis():
     paso("Instalador (NSIS)")
     candidatos = [Path(base) / "NSIS" / "makensis.exe" for base in (r"C:\Program Files (x86)", r"C:\Program Files")]
@@ -182,6 +284,13 @@ Servidores: pestaña «Dónde jugar». Los servidores públicos grandes prohíbe
 Versiones: Minecraft Java 1.13 o superior (probado hasta la 26.1).
 
 Tus claves y la memoria de tu asistente se guardan solo en tu PC (carpeta de instalación).
+
+Luna AI es gratis y de código abierto (GPL-3.0). Si quieres apoyar el proyecto, usa el botón «Apoyar» del panel:
+es voluntario y no desbloquea nada.
+
+Proyecto no oficial: no tiene relación con Mojang, Microsoft ni TikTok. La voz y la conexión con TikTok usan
+servicios que no son oficiales y pueden dejar de funcionar si cambian.
+Licencias: LICENSE (Luna AI) y LICENCIAS_TERCEROS.txt (componentes incluidos).
 """
 
 NSI = r"""
@@ -276,6 +385,7 @@ if __name__ == "__main__":
     archivos()
     node()
     python()
+    licencias()
     nsis()
     tam = sum(f.stat().st_size for f in DIST.rglob("*") if f.is_file())
     print(f"\nCarpeta lista: {DIST} ({tam / 2**20:.0f} MB sin comprimir)")
