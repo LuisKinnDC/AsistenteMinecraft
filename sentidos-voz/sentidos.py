@@ -42,6 +42,18 @@ VOZ = os.environ.get("ASISTENTE_VOZ", "").strip() or ("es-MX-JorgeNeural" if ES_
 # La voz de Luna (Dalia) va un poco más aguda; las demás, con su tono natural salvo que se pida otro.
 TONO = os.environ.get("ASISTENTE_TONO", "").strip() or ("+18Hz" if VOZ == "es-MX-DaliaNeural" else "+0Hz")
 VELOCIDAD = "+5%"
+# La voz acompaña lo que siente (bot.js manda ANIMO:<emoción> antes de cada frase): (tono en Hz, velocidad en %) que se suman.
+VOZ_SEGUN_ANIMO = {
+    "alegria": (5, 6), "orgullo": (3, 2), "carino": (2, -5), "curiosidad": (4, 0), "miedo": (9, 13),
+    "enojo": (-5, 4), "tristeza": (-8, -13), "cansancio": (-6, -11),
+}
+
+
+def sumar(base, extra, unidad):
+    """("+18Hz", 5, "Hz") -> "+23Hz"."""
+    numero = re.match(r"[+-]?\d+", base)
+    return f"{int(numero.group()) + extra if numero else extra:+d}{unidad}"
+
 
 
 def elegir_whisper():
@@ -67,7 +79,8 @@ MAX_FRASES_EN_COLA = 4
 
 VOCABULARIO = (
     f"{NOMBRE}, Minecraft, pica troncos, roble, piedra, carbón, hierro, craftea, espada, pico, "
-    f"mesa, cofre, guarda, casa, mina, sígueme, quédate {'quieto' if ES_CHICO else 'quieta'}, dame tus cosas."
+    f"mesa, cofre, guarda, casa, mina, sígueme, quédate {'quieto' if ES_CHICO else 'quieta'}, dame tus cosas. "
+    "¿Y qué más? ¿Qué hacemos? ¿Cómo estás? Creeper, zombi, antorchas, vamos a explorar."
 )
 
 
@@ -118,6 +131,7 @@ class Sentidos:
         self.ws = None
         self.boton_esp32 = False
         self.interrumpir = asyncio.Event()
+        self.animo = "calma"
         self.frases = deque()
         self.hay_frases = asyncio.Event()
         self.grabando = False
@@ -159,8 +173,10 @@ class Sentidos:
                 return
             while len(self.frases) >= MAX_FRASES_EN_COLA:
                 self.frases.popleft()  # mejor perder lo viejo que hablar con retraso
-            self.frases.append(texto)
+            self.frases.append((texto, self.animo))
             self.hay_frases.set()
+        elif mensaje.startswith("ANIMO:"):
+            self.animo = mensaje[len("ANIMO:"):]
         elif mensaje in ("PTT:1", "PTT:0"):
             self.boton_esp32 = mensaje.endswith("1")
 
@@ -175,15 +191,17 @@ class Sentidos:
                 await asyncio.sleep(0.05)
             if not self.frases:
                 continue
-            texto = self.frases.popleft()
+            texto, animo = self.frases.popleft()
             try:
-                await self.hablar(texto)
+                await self.hablar(texto, animo)
             except Exception as error:  # edge-tts depende de internet: se salta la frase y se sigue
                 print(f"[Voz] No pude decir la frase: {error}")
 
-    async def hablar(self, texto):
+    async def hablar(self, texto, animo="calma"):
         self.interrumpir.clear()
-        mp3 = await asyncio.wait_for(voz_audio.sintetizar(texto, VOZ, TONO, VELOCIDAD), timeout=15)
+        tono, velocidad = VOZ_SEGUN_ANIMO.get(animo, (0, 0))
+        mp3 = await asyncio.wait_for(
+            voz_audio.sintetizar(texto, VOZ, sumar(TONO, tono, "Hz"), sumar(VELOCIDAD, velocidad, "%")), timeout=15)
         if self.interrumpir.is_set() or not mp3:
             return
         print(f"[Luna] {texto}")
@@ -241,7 +259,8 @@ class Sentidos:
             condition_on_previous_text=False,
             initial_prompt=VOCABULARIO,
         )
-        return " ".join(s.text.strip() for s in segmentos).strip()
+        # Lo que Whisper "oye" sin estar seguro (ruido, teclas, un suspiro) no se envía: Luna respondería a algo que nadie dijo.
+        return " ".join(s.text.strip() for s in segmentos if not (s.no_speech_prob > 0.6 and s.avg_logprob < -0.9)).strip()
 
     async def ejecutar(self):
         await asyncio.gather(self.bucle_conexion(), self.bucle_voz(), self.bucle_oido())

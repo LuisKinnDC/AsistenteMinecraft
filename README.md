@@ -17,6 +17,7 @@ Compañera autónoma para **Minecraft Java 26.1 (LAN)**: juega, conversa por voz
 | Archivo | Función |
 |---|---|
 | `bot-minecraft/bot.js` | Cerebro: WebSocket, IA, memoria y control de la jugadora |
+| `bot-minecraft/alma.js` | Cómo es: carácter, estado de ánimo, forma de hablar, frases sin IA y prompts |
 | `sentidos-voz/sentidos.py` | Oído (tecla `V`) y voz |
 | `sentidos-voz/voice_orb.py` | Orbe propio (luna con anillo de estrellas) con los subtítulos debajo (ventana capturable) |
 | `sentidos-voz/tiktok_luna.py` | Comentarios `!ia` y regalos |
@@ -129,11 +130,25 @@ En **Identidad y memoria → Personalidad** eliges cómo habla y reacciona. Siem
 
 Puedes **marcar varias** (o todas con el botón *Todas*): las mezcla según el momento, en una misma frase o alternándolas. *Natural* va sola: si eliges otra, se desmarca.
 
-En **Forma de hablar** eliges su jerga: Perú (causa, pata, al toque, pucha…), México, Argentina, Colombia, Chile, España o latino neutro. Para que también *suene* de ahí, elige arriba una voz de ese país (por ejemplo, *Camila · Perú*).
+En **Forma de hablar** eliges de dónde es: Perú, México, Argentina, Colombia, Chile, España o latino neutro. Habla normal; la jerga es un condimento: como mucho una muletilla por frase, y la misma no vuelve a salir hasta varias frases después. Para que también *suene* de ahí, elige arriba una voz de ese país (por ejemplo, *Camila · Perú*).
 
 La **intensidad** (1-10) decide cuánto se nota. Se aplica al momento, también en pleno directo. Aunque esté en 10 nunca insulta de verdad (físico, origen, género…) ni dice groserías fuertes, para que TikTok no penalice el directo.
 
 Además **reacciona a lo que pasa** con su personalidad: cuando mueres (y de qué), cuando consigues un logro, cuando te golpean, cuando muere ella, cuando le pegas tú, cuando ve un monstruo y cuando llega un regalo.
+
+### Lo que siente
+
+Tiene un **estado de ánimo** que cambia con lo que pasa y se apaga solo: un susto se le va en un par de minutos, una pena le dura más. Siempre tiene una causa ("te persiguió un creeper", "Luis te dio pan"), y se nota en:
+
+- **Lo que dice:** la IA sabe cómo se siente y por qué.
+- **La voz:** más aguda y rápida con miedo, más lenta y grave si está triste o cansada.
+- **El cuerpo:** salta de alegría, niega con la cabeza si se enoja, mira a los lados con miedo. Parada, curiosea alrededor y te mira cuando hablan. Si te **agachas tres veces** delante de ella, te devuelve el saludo; si le tiras algo, te lo agradece.
+
+La **confianza** contigo crece jugando y se guarda entre sesiones. Lo que le cuentas de ti lo recuerda **con tus palabras**, y al cerrar escribe una página de su diario. Te llama por la primera parte de tu nick ("LuisKinnDC" → "Luis"); para otro nombre, pon `MC_JUGADOR_NOMBRE` en `.env`.
+
+Solo comenta por su cuenta lo que es **nuevo** (atardece, llueve, ve diamantes, un gato, llegan a otro bioma). Si no hay nada que decir, se queda callada.
+
+**De noche y sin arma**, si estás cerca corre hacia ti; si está sola, cava un hoyo, se tapa y espera a que amanezca.
 
 ### Comentarios de TikTok mientras habla
 
@@ -207,7 +222,7 @@ No usa la tarjeta gráfica. Si alguna vez va justa, Whisper puede ir en la RTX c
 
 Las órdenes cortas y claras ("sígueme", "vamos a explorar", "quédate", "duerme"/"a dormir", "come algo", "vamos a casa", "esta es nuestra casa", "pica 10 de tierra", "trae madera", "tala 3 árboles", "caza un chancho", "siembra trigo", "planta un árbol", "abona", "cosecha", "hazme un pico de piedra", "craftea una mesa", "súbete al barco", "equípate la espada", "dame la tierra", "recupera mis cosas", "guarda todo") se entienden **sin IA**: no gastan cuota y responde al instante con una frase de su personalidad. Lo que es charla o un encargo con matices sí va a la IA. Lo mismo con la charla corta ("hola", "gracias", "jaja", "chau", "bien hecho"): contesta con su personalidad sin IA, y a un "ok" o "dale" suelto no contesta. Si le dices varias cosas seguidas mientras piensa, van juntas en una sola petición, y las frases fantasma que Whisper oye con ruido ("subtítulos por…", "gracias por ver") se descartan.
 
-Cada proveedor tiene su tarea para no robarse la cuota: las **acciones** y tu **charla** van a Groq (`gpt-oss-120b`) y los comentarios de **TikTok** a Gemini, que además es el respaldo cuando se acaba Groq. Solo si uno se agota pasa al de otra tarea (detalles en la sección de cuotas).
+Cada proveedor tiene su tarea para no robarse la cuota: las **acciones** van a Groq (`gpt-oss-120b`) y los comentarios de **TikTok** a Gemini, que con TikTok apagado también lleva tu **charla** y es el respaldo cuando se acaba Groq. Solo si uno se agota pasa al de otra tarea (detalles en la sección de cuotas).
 
 Una orden nueva con acciones cancela la anterior. Puedes conversar mientras trabaja. Cuando le das un encargo de trabajo (picar, talar, sembrar, cazar…) lo termina y **se queda allí**, aunque te vayas: no te sigue sola. Dile «sígueme» o «ven» para que vuelva contigo.
 
@@ -238,12 +253,12 @@ Luna funciona con **2 claves de Groq y 2 de Gemini** (cada una de otra cuenta, t
 | Uso | Va primero a | Si se agota |
 |---|---|---|
 | Acciones complejas | Groq `openai/gpt-oss-120b` (clave 1 → clave 2) | `qwen` → `gpt-oss-20b` → **Gemini (respaldo)** → Gemma → reglas locales |
-| Tu voz y el chat del juego | Groq `gpt-oss-120b` (clave 2 → clave 1) | `qwen` → `gpt-oss-20b` → **Gemini (respaldo)** → Gemma |
+| Tu voz y el chat del juego (charla) | Con TikTok apagado, **Gemini**, que habla más natural. Con el directo en marcha, Groq `gpt-oss-120b` | `qwen` → `gpt-oss-120b` → `gpt-oss-20b` → Gemma |
 | Comentarios de TikTok | **Gemini** `gemini-3.1-flash-lite` (clave 1 → clave 2) | Groq `qwen` → `gpt-oss-20b` → Gemma (nunca el 120b de las acciones) |
 | TikTok que pregunta cómo funciona Minecraft | **Gemini** (clave 1 → clave 2) | Groq `gpt-oss-120b` → `qwen` → Gemma |
-| Comentarios espontáneos, reacciones, resúmenes | Groq `gpt-oss-20b` (clave 1 → clave 2) | frases locales (no gasta la cuota de los demás) |
+| Comentarios espontáneos y diario | Groq `qwen` → `gpt-oss-20b` | frases locales (no gasta la cuota de los demás) |
 
-Con TikTok apagado, la cuota de Gemini queda libre entera como respaldo de las acciones y la charla cuando se acaban las 2 claves de Groq.
+Cada cosa que le dices es **una sola petición**: en ella decide qué contesta, qué siente, qué hace y cómo lo rematará al terminar (antes, un encargo podía costar dos). La reserva de Gemini para TikTok se activa sola con el primer comentario del directo y dura 15 minutos desde el último.
 
 **Lo que no gasta nada:** las órdenes cortas y claras, la charla corta ("hola", "gracias", "jaja", "chau"), el "ok" suelto, el resumen al terminar una orden y las frases fantasma del micrófono (ver la sección de órdenes).
 
@@ -255,7 +270,7 @@ Ante un `429`, el proveedor queda en pausa el tiempo que indique la API (o hasta
 
 | Mensaje | Origen → destino |
 |---|---|
-| `EMOCION:NORMAL` / `EMOCION:ALERTA`, `MODO:SEGUIR` / `MODO:QUIETO`, `DECIR:<texto>` | bot → todos |
+| `EMOCION:NORMAL` / `EMOCION:ALERTA`, `MODO:SEGUIR` / `MODO:QUIETO`, `ANIMO:<emoción>`, `DECIR:<texto>` | bot → todos |
 | `HABLANDO:1/0`, `ESCUCHANDO:1/0` | sentidos → resto |
 | `PTT:1/0`, `SEGUIR`, `QUIETO` | ESP-32S (opcional) → bot |
 | `VOZ:<texto>` | sentidos → bot |
@@ -302,7 +317,7 @@ Mantén Minecraft en **26.1**: algunos mods (como Sodium 0.9 o Iris 1.11) exigen
 
 ## 10. Compartir con otras personas (instalador)
 
-`py -3.13 crear_instalador.py` crea `%LOCALAPPDATA%\LunaAI-build\LunaAI-Setup-1.1.0.exe` (necesita [NSIS](https://nsis.sourceforge.io) 3: `winget install NSIS.NSIS`; licencia zlib, libre también para uso comercial). El instalador:
+`py -3.13 crear_instalador.py` crea `%LOCALAPPDATA%\LunaAI-build\LunaAI-Setup-1.2.0.exe` (necesita [NSIS](https://nsis.sourceforge.io) 3: `winget install NSIS.NSIS`; licencia zlib, libre también para uso comercial). El instalador:
 
 - Lleva todo dentro: el panel, `bot.js` y sus librerías, la voz, el orbe y TikTok, **Node.js y Python portátiles** con sus librerías. Quien lo instale no necesita instalar nada más.
 - **No lleva tus datos**: ni `.env` (tus claves), ni la memoria, ni la sesión de Microsoft, ni tu skin.
