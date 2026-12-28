@@ -20,10 +20,10 @@ import tkinter.font as tkfont
 import webbrowser
 from collections import deque
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox
 
 import psutil
-from PIL import ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 # El Python incluido en el instalador (embebido) no busca módulos en la carpeta del script: se añade a mano.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -45,7 +45,7 @@ NODE_INCLUIDO = RAIZ / "runtime" / "node" / "node.exe"
 PYTHON_INCLUIDO = RAIZ / "runtime" / "python" / "python.exe"
 ARCHIVO_DB = CARPETA_BOT / "memoria_luna.db"
 URI_BOT = "ws://localhost:8080"
-VERSION = "1.2.0"  # crear_instalador.py la lee de aquí
+VERSION = "1.2.1"  # crear_instalador.py la lee de aquí
 REPOSITORIO = "https://github.com/LuisKinnDC/AsistenteMinecraft"
 ARCHIVO_TERCEROS = RAIZ / "LICENCIAS_TERCEROS.txt"
 ARCHIVO_TERMINOS = RAIZ / "TERMINOS.txt"
@@ -155,10 +155,67 @@ def mezclar(a, b, t):
     return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(ca, cb))
 
 
-def redondeado(lienzo, x1, y1, x2, y2, r, **opciones):
-    r = max(0, min(r, (x2 - x1) / 2, (y2 - y1) / 2))
-    puntos = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
-    return lienzo.create_polygon(puntos, smooth=True, **opciones)
+_piezas = {}  # imágenes ya dibujadas (esquinas, casillas, iconos): se hacen una vez y se reutilizan
+
+
+def pieza(clave, lado_x, lado_y, dibujar):
+    """Imagen pequeña con bordes suaves: se dibuja 4 veces más grande y se reduce (Tk solo dibuja con dientes de sierra)."""
+    if clave not in _piezas:
+        grande = Image.new("RGBA", (lado_x * 4, lado_y * 4), (0, 0, 0, 0))
+        dibujar(ImageDraw.Draw(grande), 4)
+        _piezas[clave] = ImageTk.PhotoImage(grande.resize((lado_x, lado_y), Image.LANCZOS))
+    return _piezas[clave]
+
+
+def redondeado(lienzo, x1, y1, x2, y2, r, fill, outline=None):
+    """Rectángulo redondeado con borde de 1 px: cuatro esquinas suaves y el resto rectas (barato aunque sea enorme)."""
+    x1, y1, x2, y2 = (round(v) for v in (x1, y1, x2, y2))
+    borde = outline or fill
+    r = int(max(0, min(r, (x2 - x1 + 1) // 2, (y2 - y1 + 1) // 2)))
+    if r < 1:
+        lienzo.create_rectangle(x1, y1, x2, y2, fill=fill, outline=borde)
+        return
+    lienzo.create_rectangle(x1 + r, y1, x2 - r + 1, y2 + 1, fill=fill, outline="")
+    lienzo.create_rectangle(x1, y1 + r, x2 + 1, y2 - r + 1, fill=fill, outline="")
+    if borde != fill:
+        for coords in ((x1 + r, y1, x2 - r + 1, y1), (x1 + r, y2, x2 - r + 1, y2), (x1, y1 + r, x1, y2 - r + 1), (x2, y1 + r, x2, y2 - r + 1)):
+            lienzo.create_line(*coords, fill=borde)
+    for i, (x, y) in enumerate(((x1, y1), (x2 - r + 1, y1), (x1, y2 - r + 1), (x2 - r + 1, y2 - r + 1))):
+        def esquina(d, k, i=i):
+            ox, oy = -(i % 2) * r * k, -(i // 2) * r * k
+            d.ellipse((ox, oy, ox + 2 * r * k - 1, oy + 2 * r * k - 1), fill=fill, outline=borde, width=k)
+        lienzo.create_image(x, y, anchor="nw", image=pieza(("esq", i, r, fill, borde), r, r, esquina))
+
+
+def icono_relleno(nombre, lado, color):
+    """Los iconos macizos de la plantilla (la fuente solo trae los de contorno)."""
+    def dibujar(d, k):
+        n = lado * k
+        if nombre == "play_arrow":
+            d.polygon([(n * 0.28, n * 0.16), (n * 0.28, n * 0.84), (n * 0.84, n * 0.5)], fill=color)
+        elif nombre == "stop":
+            d.rounded_rectangle((n * 0.2, n * 0.2, n * 0.8, n * 0.8), n * 0.06, fill=color)
+        elif nombre == "bedtime":
+            d.ellipse((n * 0.12, n * 0.12, n * 0.88, n * 0.88), fill=color)
+            d.ellipse((n * 0.40, n * -0.06, n * 1.12, n * 0.66), fill=(0, 0, 0, 0))
+    return pieza(("ico", nombre, lado, color), lado, lado, dibujar)
+
+
+def casilla(marcada, opcion, color, fondo):
+    """Casilla (círculo lila con visto bueno) u opción (círculo con punto), como en la plantilla."""
+    lado = px(16)
+
+    def dibujar(d, k):
+        n = lado * k
+        if not marcada:
+            d.ellipse((k, k, n - k - 1, n - k - 1), fill=C.hundido, outline=color, width=k + 1)
+            return
+        d.ellipse((0, 0, n - 1, n - 1), fill=color)
+        if opcion:
+            d.ellipse((n * 0.31, n * 0.31, n * 0.69, n * 0.69), fill=fondo)
+        else:
+            d.line([(n * 0.27, n * 0.52), (n * 0.44, n * 0.69), (n * 0.74, n * 0.34)], fill=C.sobre_primario, width=round(n * 0.13), joint="curve")
+    return pieza(("casilla", marcada, opcion, color, fondo, lado), lado, lado, dibujar)
 
 
 def al_pulsar(widget, funcion):
@@ -239,7 +296,7 @@ class Boton(tk.Canvas):
             lado = px(34)
             self.configure(width=lado, height=lado)
             return
-        relleno_x, relleno_y = (px(12), px(4)) if self.pequeno else (px(16), px(8))
+        relleno_x, relleno_y = (px(12), px(4)) if self.pequeno else (px(11 if self.variante.startswith("pestana") else 16), px(8))
         alto = max(f.metrics("linespace"), fi.metrics("linespace") if self.ancho_ico else 0) + 2 * relleno_y
         self.configure(width=1 if self.lleno else self.ancho_txt + self.ancho_ico + self.hueco + 2 * relleno_x, height=alto)
 
@@ -277,7 +334,10 @@ class Boton(tk.Canvas):
         x = (ancho - (self.ancho_ico + self.hueco + self.ancho_txt)) / 2
         if self.ancho_ico:
             color = self.color_icono if (self.color_icono and self.activo) else texto
-            self.create_text(x, alto / 2, text=ic(self.icono), font=fuente_ico, fill=color, anchor="w")
+            if self.icono in ("play_arrow", "stop"):
+                self.create_image(x, alto / 2, image=icono_relleno(self.icono, self.ancho_ico, color), anchor="w")
+            else:
+                self.create_text(x, alto / 2, text=ic(self.icono), font=fuente_ico, fill=color, anchor="w")
             x += self.ancho_ico + self.hueco
         if self.texto:
             self.create_text(x, alto / 2, text=self.texto, font=fuente, fill=texto, anchor="w")
@@ -306,6 +366,10 @@ class Boton(tk.Canvas):
         self._dibujar()
 
 
+def punto_color(color):
+    return pieza(("punto", color, px(8)), px(8), px(8), lambda d, k: d.ellipse((0, 0, px(8) * k - 1, px(8) * k - 1), fill=color))
+
+
 class Pildora(tk.Canvas):
     """Insignia (redonda) o chip (esquinas suaves) con un punto de color opcional."""
 
@@ -331,8 +395,7 @@ class Pildora(tk.Canvas):
         redondeado(self, 0, 0, ancho - 1, alto - 1, alto / 2 if self.redonda else px(6), fill=self.fondo_p, outline=self.borde_p or self.fondo_p)
         x = relleno
         if self.punto:
-            r = px(3.5)
-            self.create_oval(x, alto / 2 - r, x + 2 * r, alto / 2 + r, fill=self.punto, outline="")
+            self.create_image(x, alto / 2, image=punto_color(self.punto), anchor="w")
             x += ancho_punto
         self.create_text(x, alto / 2, text=self.texto, font=fuente, fill=self.color, anchor="w")
 
@@ -344,8 +407,8 @@ class Marca(tk.Frame):
         bg = padre.cget("bg")
         super().__init__(padre, bg=bg, cursor="hand2")
         self.var, self.valor, self.comando, self.activo = variable, valor, comando, True
-        self.ico = tk.Label(self, bg=bg, font=F["ico"], bd=0, padx=0, pady=0)
-        self.ico.pack(side="left", padx=(0, px(6)))
+        self.ico = tk.Label(self, bg=bg, bd=0, padx=0, pady=0)
+        self.ico.pack(side="left", padx=(0, px(8)))
         self.lbl = tk.Label(self, text=texto, bg=bg, fg=C.texto, font=F[fuente], bd=0, padx=0)
         self.lbl.pack(side="left")
         al_pulsar(self, self._pulsar)
@@ -359,12 +422,8 @@ class Marca(tk.Frame):
         if not self.winfo_exists():
             return
         marcado = self._marcado()
-        if self.valor is not None:
-            simbolo = ic("radio_button_checked" if marcado else "radio_button_unchecked") or ("◉" if marcado else "○")
-        else:
-            simbolo = ic("check_box" if marcado else "check_box_outline_blank") or ("☑" if marcado else "☐")
         color = (C.primario if marcado else C.contorno) if self.activo else mezclar(C.contorno, self.cget("bg"), 0.4)
-        self.ico.configure(text=simbolo, fg=color)
+        self.ico.configure(image=casilla(marcado, self.valor is not None, color, self.cget("bg")))
         self.lbl.configure(fg=C.texto if self.activo else C.contorno)
 
     def _pulsar(self, _e=None):
@@ -382,21 +441,38 @@ class Marca(tk.Frame):
 class Entrada(tk.Frame):
     """Campo de texto hundido con borde que se ilumina al escribir. Con `oculto`, lleva botón de ojo."""
 
-    def __init__(self, padre, variable, mono=False, oculto=False, ancho=None, justificar="left"):
-        bg = padre.cget("bg")
-        super().__init__(padre, bg=bg)
-        self.marco = tk.Frame(self, bg=C.hundido, highlightthickness=1, highlightbackground=C.borde, highlightcolor=C.borde)
+    def __init__(self, padre, variable, mono=False, oculto=False, ancho=None, justificar="left", pista=""):
+        super().__init__(padre, bg=padre.cget("bg"))
+        self.marco = Caja(self, fondo=C.hundido, radio=8, relleno=0)
         self.marco.pack(side="left", fill="x", expand=ancho is None)
-        self.e = tk.Entry(self.marco, textvariable=variable, bg=C.hundido, fg=C.texto, insertbackground=C.texto, relief="flat", bd=0,
+        self.var, self.pista = variable, pista
+        self.e = tk.Entry(self.marco.cuerpo, textvariable=variable, bg=C.hundido, fg=C.texto, insertbackground=C.texto, relief="flat", bd=0,
                           font=F["mono"] if mono else F["cuerpo"], show="•" if oculto else "", width=ancho or 4, justify=justificar,
-                          disabledbackground=C.tarjeta, disabledforeground=C.contorno, highlightthickness=0,
+                          disabledbackground=C.hundido, disabledforeground=C.contorno, highlightthickness=0,
                           selectbackground=C.primario_cont, selectforeground=C.texto)
-        self.e.pack(fill="x", padx=px(10), pady=px(7))
-        self.e.bind("<FocusIn>", lambda _e: self.marco.configure(highlightbackground=C.primario, highlightcolor=C.primario))
-        self.e.bind("<FocusOut>", lambda _e: self.marco.configure(highlightbackground=C.borde, highlightcolor=C.borde))
+        # El campo deja 8 px a cada lado: así no tapa las esquinas redondeadas.
+        self.marco.cuerpo.pack_configure(padx=px(10), pady=px(8))
+        self.e.pack(fill="x")
+        self.e.bind("<FocusIn>", lambda _e: self._foco(True))
+        self.e.bind("<FocusOut>", lambda _e: self._foco(False))
+        if pista:
+            self.lbl_pista = tk.Label(self.marco.cuerpo, text=pista, bg=C.hundido, fg=C.contorno, font=F["cuerpo"], bd=0, padx=0, pady=0, cursor="xterm")
+            self.lbl_pista.bind("<Button-1>", lambda _e: self.e.focus_set())
+            variable.trace_add("write", lambda *_: self._ver_pista())
+            self._ver_pista()
         if oculto:
             self.ojo = Boton(self, icono="visibility", comando=self.alternar)
             self.ojo.pack(side="left", padx=(px(4), 0))
+
+    def _foco(self, dentro):
+        self.marco.colores(borde=C.primario if dentro else C.borde)
+
+    def _ver_pista(self):
+        if self.winfo_exists():
+            if self.var.get():
+                self.lbl_pista.place_forget()
+            else:
+                self.lbl_pista.place(x=px(2), rely=0.5, anchor="w")
 
     def alternar(self):
         oculto = self.e.cget("show") != ""
@@ -405,27 +481,120 @@ class Entrada(tk.Frame):
 
     def estado(self, activo):
         self.e.configure(state="normal" if activo else "disabled")
-        self.marco.configure(bg=C.hundido if activo else C.tarjeta)
 
 
-class Barra(tk.Canvas):
-    """Barra de progreso fina y redondeada."""
+class Selector(tk.Frame):
+    """Desplegable de la plantilla: caja redondeada con flecha y una lista debajo. Se usa como un ttk.Combobox."""
 
-    def __init__(self, padre, alto=6, color=C.primario, fondo=C.hundido):
-        super().__init__(padre, bg=padre.cget("bg"), highlightthickness=0, bd=0, height=px(alto), width=1)
-        self.color, self.fondo_b, self.pct = color, fondo, 0
+    def __init__(self, padre, variable, valores, ancho=None, mono=False, al_elegir=None):
+        super().__init__(padre, bg=padre.cget("bg"), cursor="hand2")
+        self.var, self.valores, self.al_elegir, self.activo, self.lista = variable, list(valores), al_elegir, True, None
+        self.fuente = F["mono"] if mono else F["cuerpo"]
+        self.caja = Caja(self, fondo=C.hundido, radio=8, relleno=0)
+        self.caja.pack(fill="x", expand=True)
+        self.caja.cuerpo.pack_configure(padx=px(10), pady=px(8))
+        self.flecha = tk.Label(self.caja.cuerpo, bg=C.hundido, bd=0, padx=0, pady=0)
+        self.flecha.pack(side="right", padx=(px(8), 0))
+        self.lbl = tk.Label(self.caja.cuerpo, bg=C.hundido, font=self.fuente, bd=0, padx=0, pady=0, anchor="w", width=ancho or 1)
+        self.lbl.pack(side="left", fill="x", expand=True)
+        al_pulsar(self, lambda _e: self.abrir())
+        variable.trace_add("write", lambda *_: self._pintar())
+        self._pintar()
+
+    def _pintar(self):
+        if not self.winfo_exists():
+            return
+        color, lado = (C.tenue if self.activo else C.borde), px(12)
+        self.lbl.configure(text=self.var.get(), fg=C.texto if self.activo else C.contorno)
+        self.flecha.configure(image=pieza(("flecha", color, lado), lado, lado, lambda d, k: d.line(
+            [(lado * k * 0.18, lado * k * 0.36), (lado * k * 0.5, lado * k * 0.68), (lado * k * 0.82, lado * k * 0.36)], fill=color, width=round(1.6 * k), joint="curve")))
+
+    def configure(self, cnf=None, **opciones):
+        if "values" in opciones:
+            self.valores = list(opciones.pop("values"))
+        if "state" in opciones:
+            self.activo = opciones.pop("state") != "disabled"
+            super().configure(cursor="hand2" if self.activo else "arrow")
+            self._pintar()
+        if cnf or opciones:
+            return super().configure(cnf, **opciones)
+
+    def abrir(self):
+        if not self.activo or self.lista or not self.valores:
+            return
+        self.caja.colores(borde=C.primario)
+        v = self.lista = tk.Toplevel(self, bg=C.borde)
+        v.overrideredirect(True)
+        v.attributes("-topmost", True)
+        filas = min(len(self.valores), 10)
+        caja = tk.Listbox(v, bg=C.contenedor, fg=C.texto, selectbackground=C.primario_cont, selectforeground=C.sobre_primario_cont, font=self.fuente,
+                          relief="flat", bd=0, highlightthickness=px(5), highlightbackground=C.contenedor, highlightcolor=C.contenedor,
+                          activestyle="none", height=filas, exportselection=False, cursor="hand2")
+        for valor in self.valores:
+            caja.insert("end", f" {valor}")
+        caja.pack(fill="both", expand=True, padx=1, pady=1)
+        if self.var.get() in self.valores:
+            caja.selection_set(self.valores.index(self.var.get()))
+            caja.see(self.valores.index(self.var.get()))
+        v.update_idletasks()
+        alto, y = v.winfo_reqheight(), self.winfo_rooty() + self.winfo_height() + px(4)
+        if y + alto > self.winfo_screenheight() - px(40):
+            y = self.winfo_rooty() - alto - px(4)  # no cabe debajo: se abre hacia arriba
+        v.geometry(f"{self.winfo_width()}x{alto}+{self.winfo_rootx()}+{y}")
+
+        def resaltar(e):
+            caja.selection_clear(0, "end")
+            caja.selection_set(caja.nearest(e.y))
+
+        def elegir(_e=None):
+            i = caja.curselection()
+            self.cerrar()
+            if i and self.valores[i[0]] != self.var.get():
+                self.var.set(self.valores[i[0]])
+                if self.al_elegir:
+                    self.al_elegir()
+        caja.bind("<Motion>", resaltar)
+        caja.bind("<ButtonRelease-1>", elegir)
+        caja.bind("<Return>", elegir)
+        caja.bind("<Escape>", lambda _e: self.cerrar())
+        caja.bind("<FocusOut>", lambda _e: self.cerrar())
+        caja.focus_force()
+
+    def cerrar(self):
+        if self.lista:
+            lista, self.lista = self.lista, None
+            lista.destroy()
+            self.caja.colores(borde=C.borde)
+
+
+class BarraFina(tk.Canvas):
+    """Barra de desplazamiento discreta: solo aparece si hay algo que desplazar."""
+
+    def __init__(self, padre, mover):
+        super().__init__(padre, bg=padre.cget("bg"), highlightthickness=0, bd=0, width=px(8), height=1, cursor="arrow")
+        self.mover, self.zona, self.agarre = mover, (0.0, 1.0), 0
         self.bind("<Configure>", lambda _e: self._dibujar())
+        self.bind("<Button-1>", self._agarrar)
+        self.bind("<B1-Motion>", lambda e: self.mover("moveto", (e.y - self.agarre) / max(1, self.winfo_height())))
 
-    def valor(self, pct):
-        self.pct = max(0.0, min(100.0, pct))
+    def set(self, desde, hasta):
+        self.zona = (float(desde), float(hasta))
         self._dibujar()
+
+    def _agarrar(self, e):
+        arriba = self.zona[0] * self.winfo_height()
+        dentro = arriba <= e.y <= self.zona[1] * self.winfo_height()
+        self.agarre = e.y - arriba if dentro else (self.zona[1] - self.zona[0]) * self.winfo_height() / 2
+        self.mover("moveto", (e.y - self.agarre) / max(1, self.winfo_height()))
 
     def _dibujar(self):
         self.delete("all")
-        ancho, alto = self.winfo_width(), self.winfo_height()
-        redondeado(self, 0, 0, ancho - 1, alto - 1, alto / 2, fill=self.fondo_b, outline=self.fondo_b)
-        if self.pct > 0:
-            redondeado(self, 0, 0, max(alto, (ancho - 1) * self.pct / 100), alto - 1, alto / 2, fill=self.color, outline=self.color)
+        desde, hasta = self.zona
+        if hasta - desde >= 0.999:
+            return
+        alto = self.winfo_height()
+        y1 = desde * alto
+        redondeado(self, px(3), y1, px(7), max(y1 + px(24), hasta * alto) - 1, px(2), fill=C.mas_alto)
 
 
 class Deslizador(tk.Canvas):
@@ -464,7 +633,7 @@ class Deslizador(tk.Canvas):
             xt = self._x(valor)
             self.create_line(xt, y + px(8), xt, y + px(11), fill=C.contorno)
         r = px(8)
-        self.create_oval(xv - r, y - r, xv + r, y + r, fill=C.primario, outline=C.sobre_primario, width=2)
+        self.create_image(xv, y, image=pieza(("mando", r), 2 * r, 2 * r, lambda d, k: d.ellipse((0, 0, 2 * r * k - 1, 2 * r * k - 1), fill=C.primario, outline=C.sobre_primario, width=2 * k)))
 
 
 class Desplazable(tk.Frame):
@@ -501,7 +670,7 @@ class Registro:
         self.texto = tk.Text(cuerpo, bg=C.hundido, fg=C.tenue, relief="flat", bd=0, highlightthickness=0, wrap="word",
                              font=F["mono_sm"], state="disabled", cursor="arrow", spacing1=px(3), spacing3=px(5),
                              selectbackground=C.primario_cont, selectforeground=C.texto, padx=0, pady=0)
-        barra = ttk.Scrollbar(cuerpo, orient="vertical", command=self.texto.yview, style="Luna.Vertical.TScrollbar")
+        barra = BarraFina(cuerpo, self.texto.yview)
         self.texto.configure(yscrollcommand=barra.set)
         barra.pack(side="right", fill="y")
         self.texto.pack(side="left", fill="both", expand=True)
@@ -790,7 +959,7 @@ class Componente:
         return self.proceso is not None and self.proceso.poll() is None
 
 
-# Cómo se clasifica cada línea del cerebro en la pestaña "Cerebro" (filtros) y de qué color va su etiqueta.
+# Cómo se clasifica cada línea del cerebro en la pestaña "Registro" (filtros) y de qué color va su etiqueta.
 RAZONAMIENTO = {"IA", "Agente", "Plan", "Personalidad", "Cerebro", "Luna"}
 PERCEPCION = {"Minecraft", "Jugador", "TikTok", "Evento", "WS", "Memoria", "Cuenta", "Montura"}
 PATRON_ERROR = re.compile(r"error|fall[oó]|no pude|no se pudo|exception|traceback|econn|\bwarn", re.I)
@@ -818,7 +987,7 @@ class Panel:
         self.raiz.title("Luna AI - Panel de control")
         pantalla_x, pantalla_y = self.raiz.winfo_screenwidth(), self.raiz.winfo_screenheight()
         self.raiz.geometry(f"{min(px(1400), pantalla_x - 40)}x{min(px(900), pantalla_y - 90)}")
-        self.raiz.minsize(min(px(1180), pantalla_x - 40), min(px(680), pantalla_y - 90))
+        self.raiz.minsize(min(px(1200), pantalla_x - 40), min(px(680), pantalla_y - 90))
         self.raiz.configure(bg=C.fondo)
         if ICONO:
             try:
@@ -836,10 +1005,7 @@ class Panel:
         self.reiniciar_panel = False  # tras cambiar el nombre: se vuelve a abrir solo
         self.deteniendo = False
         self.mostrar_acciones = tk.BooleanVar(value=True)
-        self.latencias = deque(maxlen=20)
-        self.peticiones = deque()
-        self.contadores = {"acciones": 0, "comentarios": 0, "regalos": 0, "oidas": 0, "dichas": 0}
-        self.estilos()
+        self.contadores = {"comentarios": 0, "regalos": 0}
         cargar_asistente()
         if self.necesita_bienvenida():
             self.bienvenida()
@@ -847,56 +1013,33 @@ class Panel:
         self.construir()
         self.cargar_config()
         self.raiz.protocol("WM_DELETE_WINDOW", self.al_cerrar)
-        threading.Thread(target=self.hilo_estadisticas, daemon=True).start()
         self.raiz.after(100, self.procesar_cola)
 
     # -------------------------------------------------------------- aspecto
-    def estilos(self):
-        e = ttk.Style(self.raiz)
-        e.theme_use("clam")
-        e.configure(".", background=C.fondo, foreground=C.texto, font=F["cuerpo"])
-        e.configure("Luna.TCombobox", fieldbackground=C.hundido, background=C.hundido, foreground=C.texto, arrowcolor=C.tenue,
-                    bordercolor=C.borde, lightcolor=C.hundido, darkcolor=C.hundido, insertcolor=C.texto,
-                    padding=(px(8), px(6)), arrowsize=px(14))
-        e.map("Luna.TCombobox",
-              fieldbackground=[("disabled", C.tarjeta), ("readonly", C.hundido)],
-              background=[("disabled", C.tarjeta), ("active", C.hundido)],
-              foreground=[("disabled", C.contorno), ("readonly", C.texto)],
-              bordercolor=[("focus", C.primario)],
-              selectbackground=[("readonly", C.hundido)], selectforeground=[("readonly", C.texto)],
-              arrowcolor=[("disabled", C.contorno)])
-        self.raiz.option_add("*TCombobox*Listbox.background", C.contenedor)
-        self.raiz.option_add("*TCombobox*Listbox.foreground", C.texto)
-        self.raiz.option_add("*TCombobox*Listbox.selectBackground", C.primario_cont)
-        self.raiz.option_add("*TCombobox*Listbox.selectForeground", C.texto)
-        self.raiz.option_add("*TCombobox*Listbox.font", F["cuerpo"])
-        self.raiz.option_add("*TCombobox*Listbox.borderWidth", 0)
-        e.layout("Luna.Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
-            ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
-        e.configure("Luna.Vertical.TScrollbar", troughcolor=C.hundido, background=C.alto, bordercolor=C.hundido,
-                    lightcolor=C.alto, darkcolor=C.alto, gripcount=0, width=px(8))
-        e.map("Luna.Vertical.TScrollbar", background=[("active", C.mas_alto)])
-
     def selector(self, padre, variable, valores, ancho=None, mono=False, al_elegir=None):
-        combo = ttk.Combobox(padre, textvariable=variable, values=valores, state="readonly", style="Luna.TCombobox",
-                             font=F["mono"] if mono else F["cuerpo"], width=ancho or 10)
-        if al_elegir:
-            combo.bind("<<ComboboxSelected>>", lambda _e: al_elegir())
-        return combo
+        return Selector(padre, variable, valores, ancho=ancho, mono=mono, al_elegir=al_elegir)
 
     def etiqueta(self, padre, texto, estilo="cuerpo_sm", color=C.tenue, **opciones):
         return tk.Label(padre, text=texto, bg=padre.cget("bg"), fg=color, font=F[estilo], bd=0, padx=0, pady=0,
                         justify="left", anchor="w", **opciones)
 
+    def logo(self, padre, lado):
+        """La luna de la marca en su cuadro morado."""
+        lado = px(lado)
+        lienzo = tk.Canvas(padre, bg=padre.cget("bg"), highlightthickness=0, width=lado, height=lado)
+        redondeado(lienzo, 0, 0, lado - 1, lado - 1, px(8), fill=C.primario_cont)
+        lienzo.create_image(lado // 2, lado // 2, image=icono_relleno("bedtime", round(lado * 0.6), C.sobre_primario_cont))
+        return lienzo
+
     def icono(self, padre, nombre, color=C.tenue, tamano="ico"):
         return tk.Label(padre, text=ic(nombre), bg=padre.cget("bg"), fg=color, font=F[tamano], bd=0, padx=0, pady=0)
 
-    def campo(self, padre, texto, variable, mono=False, oculto=False):
+    def campo(self, padre, texto, variable, mono=False, oculto=False, pista=""):
         """Etiqueta pequeña encima de un campo (como los <label> de la plantilla)."""
         bloque = tk.Frame(padre, bg=padre.cget("bg"))
         bloque.pack(fill="x", pady=(0, px(12)))
         self.etiqueta(bloque, texto).pack(anchor="w", pady=(0, px(4)))
-        entrada = Entrada(bloque, variable, mono=mono, oculto=oculto)
+        entrada = Entrada(bloque, variable, mono=mono, oculto=oculto, pista=pista)
         entrada.pack(fill="x")
         return entrada
 
@@ -942,9 +1085,9 @@ class Panel:
 
         cab = tk.Frame(caja, bg=C.tarjeta)
         cab.pack(fill="x")
-        logo = tk.Frame(cab, bg=C.peligro_cont, width=px(40), height=px(40))
-        logo.pack_propagate(False)
-        tk.Label(logo, text=ic("favorite") or "♥", bg=C.peligro_cont, fg=C.sobre_peligro_cont, font=F["ico_xl"]).pack(expand=True)
+        logo = tk.Canvas(cab, bg=C.tarjeta, highlightthickness=0, width=px(40), height=px(40))
+        redondeado(logo, 0, 0, px(40) - 1, px(40) - 1, px(8), fill=C.peligro_cont)
+        logo.create_text(px(20), px(20), text=ic("favorite") or "♥", fill=C.sobre_peligro_cont, font=F["ico_xl"])
         logo.pack(side="left", anchor="n", padx=(0, px(12)))
         textos = tk.Frame(cab, bg=C.tarjeta)
         textos.pack(side="left", fill="x", expand=True)
@@ -963,7 +1106,6 @@ class Panel:
             self.etiqueta(b, "Yape", "titular", C.primario).pack(anchor="w")
             if QR_YAPE:
                 try:
-                    from PIL import Image
                     imagen = Image.open(QR_YAPE)
                     imagen.thumbnail((px(200), px(200)))
                     self.foto_yape = ImageTk.PhotoImage(imagen)
@@ -1032,10 +1174,7 @@ class Panel:
 
         cabecera = tk.Frame(caja, bg=C.tarjeta)
         cabecera.pack(fill="x")
-        logo = tk.Frame(cabecera, bg=C.primario_cont, width=px(40), height=px(40))
-        logo.pack_propagate(False)
-        tk.Label(logo, text=ic("bedtime") or "☾", bg=C.primario_cont, fg=C.sobre_primario_cont, font=F["ico_xl"]).pack(expand=True)
-        logo.pack(side="left", anchor="n", padx=(0, px(12)))
+        self.logo(cabecera, 40).pack(side="left", anchor="n", padx=(0, px(12)))
         textos = tk.Frame(cabecera, bg=C.tarjeta)
         textos.pack(side="left", fill="x", expand=True)
         self.etiqueta(textos, "Crea tu asistente para Minecraft", "titular_lg", C.texto).pack(anchor="w")
@@ -1138,10 +1277,7 @@ class Panel:
         tk.Frame(self.raiz, bg=C.borde, height=1).pack(fill="x")
         izquierda = tk.Frame(barra, bg=C.tarjeta)
         izquierda.pack(side="left", padx=px(16))
-        logo = tk.Frame(izquierda, bg=C.primario_cont, width=px(32), height=px(32))
-        logo.pack(side="left")
-        logo.pack_propagate(False)
-        tk.Label(logo, text=ic("bedtime") or "☾", bg=C.primario_cont, fg=C.sobre_primario_cont, font=F["ico_lg"]).pack(expand=True)
+        self.logo(izquierda, 32).pack(side="left")
         self.etiqueta(izquierda, NOMBRE, "titular", C.texto).pack(side="left", padx=(px(12), px(8)))
         self.etiqueta(izquierda, "Panel de control", "mono_sm").pack(side="left", pady=(px(3), 0))
         derecha = tk.Frame(barra, bg=C.tarjeta)
@@ -1165,13 +1301,12 @@ class Panel:
         izquierda = Desplazable(cuerpo)
         izquierda.grid(row=0, column=0, sticky="nsew", padx=(0, px(16)))
         self.construir_config(izquierda.cuerpo)
-        self.construir_estados(izquierda.cuerpo)
 
         self.construir_centro(cuerpo)
 
         derecha = Desplazable(cuerpo)
         derecha.grid(row=0, column=2, sticky="nsew", padx=(px(16), 0))
-        self.construir_estadisticas(derecha.cuerpo)
+        self.construir_estados(derecha.cuerpo)
         self.construir_skin(derecha.cuerpo)
 
     def construir_config(self, padre):
@@ -1191,42 +1326,53 @@ class Panel:
         self.v_usuario_tt = tk.StringVar()
 
         self.campo(t, "Tu nick en Minecraft", self.v_jugador)
-        bloque = tk.Frame(t, bg=C.tarjeta)
-        bloque.pack(fill="x", pady=(0, px(12)))
-        self.etiqueta(bloque, "Puerto LAN").pack(anchor="w", pady=(0, px(4)))
-        fila = tk.Frame(bloque, bg=C.tarjeta)
-        fila.pack(fill="x")
-        Marca(fila, "Automático", self.v_auto, comando=self.actualizar_puerto).pack(side="left")
-        self.e_puerto = Entrada(fila, self.v_puerto, mono=True, ancho=7, justificar="right")
-        self.e_puerto.pack(side="right")
-        self.campo(t, "Clave de Groq (acciones y charla)", self.v_groq, mono=True, oculto=True)
-        self.campo(t, "Clave de Groq 2 (otra cuenta, más cuota)", self.v_groq2, mono=True, oculto=True)
-        self.campo(t, "Clave de Gemini (TikTok y respaldo)", self.v_gemini, mono=True, oculto=True)
-        self.campo(t, "Clave de Gemini 2 (otra cuenta, más cuota)", self.v_gemini2, mono=True, oculto=True)
-        self.separador(t, 0, 8)
+        self.campo(t, "Clave de Groq", self.v_groq, mono=True, oculto=True)
+        self.campo(t, "Clave de Gemini", self.v_gemini, mono=True, oculto=True)
+        # Las segundas claves (otra cuenta = más cuota) son opcionales: van plegadas para no abrumar.
+        self.btn_claves = Boton(t, "Segundas claves (opcional)", variante="filtro", pequeno=True, comando=self.plegar_claves)
+        self.btn_claves.pack(anchor="w", pady=(0, px(12)))
+        self.marco_claves = tk.Frame(t, bg=C.tarjeta)
+        self.campo(self.marco_claves, "Clave de Groq 2 (otra cuenta)", self.v_groq2, mono=True, oculto=True)
+        self.campo(self.marco_claves, "Clave de Gemini 2 (otra cuenta)", self.v_gemini2, mono=True, oculto=True)
+        self.separador(t, 0, 12)
         for texto, var, comando in (("Voz y micrófono (tecla V)", self.v_voz_activa, None),
                                     ("Conectar TikTok Live (directo)", self.v_tiktok, self.actualizar_tiktok)):
             Marca(t, texto, var, comando=comando, fuente="cuerpo_sm").pack(anchor="w", pady=(0, px(6)))
-        tk.Frame(t, bg=C.tarjeta, height=px(6)).pack()
-        self.e_tiktok = self.campo(t, "Usuario de TikTok (sin @)", self.v_usuario_tt, mono=True)
-        Boton(t, "Guardar configuración", variante="primario", comando=self.guardar_config, lleno=True).pack(fill="x")
+        self.marco_tiktok = tk.Frame(t, bg=C.tarjeta)
+        self.campo(self.marco_tiktok, "Usuario de TikTok (sin @)", self.v_usuario_tt, mono=True).master.pack_configure(pady=(px(4), 0))
+        self.btn_guardar = Boton(t, "Guardar configuración", variante="primario", comando=self.guardar_config, lleno=True)
+        self.btn_guardar.pack(fill="x", pady=(px(10), 0))
+
+    def plegar_claves(self):
+        if self.marco_claves.winfo_manager():
+            self.marco_claves.pack_forget()
+            self.btn_claves.poner(variante="filtro")
+        else:
+            self.marco_claves.pack(fill="x", after=self.btn_claves)
+            self.btn_claves.poner(variante="filtro_activo")
 
     def construir_estados(self, padre):
         tarjeta = Caja(padre)
-        tarjeta.pack(fill="x", pady=(px(16), 0))
+        tarjeta.pack(fill="x")
         t = tarjeta.cuerpo
-        self.cabecera_tarjeta(t, "Estado", nota=f"{len(self.componentes)} módulos")
+        self.cabecera_tarjeta(t, "Estado")
         self.puntos = {}
         for comp in self.componentes.values():
             fila = tk.Frame(t, bg=C.tarjeta)
             fila.pack(fill="x", pady=(0, px(8)))
-            punto = tk.Canvas(fila, width=px(8), height=px(8), bg=C.tarjeta, highlightthickness=0)
-            punto.create_oval(0, 0, px(8) - 1, px(8) - 1, fill=C.contorno, outline="", tags="p")
+            punto = tk.Label(fila, bg=C.tarjeta, bd=0, image=punto_color(C.contorno))
             punto.pack(side="left", padx=(0, px(8)))
             self.etiqueta(fila, comp.nombre, "cuerpo_sm", C.texto).pack(side="left")
             detalle = self.etiqueta(fila, "apagado", "mono_sm")
             detalle.pack(side="right")
             self.puntos[comp.clave] = (punto, detalle)
+        tk.Frame(t, bg=C.borde, height=1).pack(fill="x", pady=(px(4), px(10)))
+        pie = tk.Frame(t, bg=C.tarjeta)
+        pie.pack(fill="x")
+        self.lbl_ia = self.etiqueta(pie, "IA: en espera", "mono_sm")
+        self.lbl_ia.pack(side="left")
+        self.lbl_req = self.etiqueta(pie, "", "mono_sm")
+        self.lbl_req.pack(side="right")
 
     # ----------------------------------------------------------- centro
     def construir_centro(self, padre):
@@ -1242,10 +1388,9 @@ class Panel:
             ("conversacion", "Conversación", self.construir_conversacion),
             ("donde", "Dónde jugar", self.construir_donde),
             ("identidad", "Identidad y memoria", self.construir_memoria),
-            ("cerebro", "Cerebro", self.construir_cerebro),
-            ("voz", "Voz", self.construir_voz),
             ("orbe", "Orbe", self.construir_orbe),
             ("tiktok", "TikTok", self.construir_tiktok),
+            ("registro", "Registro", self.construir_registro),
         ]
         self.registros = {}
         for clave, texto, constructor in secciones:
@@ -1261,14 +1406,16 @@ class Panel:
         if self.pagina_actual:
             self.paginas[self.pagina_actual].pack_forget()
             self.pestanas[self.pagina_actual].poner(variante="pestana")
-        self.paginas[clave].pack(fill="both", expand=True)
+        # Las páginas con poco contenido miden lo que ocupan; las de registro, toda la altura.
+        corta = clave in ("donde", "orbe")
+        self.paginas[clave].pack(fill="x" if corta else "both", expand=not corta, anchor="n")
         self.pestanas[clave].poner(variante="pestana_activa")
         self.pagina_actual = clave
         if clave == "identidad":
             self.mostrar_recuerdos()
 
     def pagina_desplazable(self, padre):
-        """Contenido largo (Dónde jugar, Identidad): se desplaza con la rueda si la ventana es baja."""
+        """Contenido largo (Identidad): se desplaza con la rueda si la ventana es baja."""
         d = Desplazable(padre, bg=C.tarjeta)
         d.pack(fill="both", expand=True)
         return d.cuerpo
@@ -1322,7 +1469,7 @@ class Panel:
         envio = tk.Frame(p, bg=C.tarjeta)
         envio.pack(side="bottom", fill="x", pady=(px(12), px(12)))
         self.v_mensaje = tk.StringVar()
-        entrada = Entrada(envio, self.v_mensaje)
+        entrada = Entrada(envio, self.v_mensaje, pista=f"Escribe un mensaje o una orden para {NOMBRE}…")
         entrada.pack(side="left", fill="x", expand=True)
         entrada.e.bind("<Return>", lambda _e: self.enviar_mensaje())
         Boton(envio, f"Enviar a {NOMBRE}", "send", "primario", comando=self.enviar_mensaje).pack(side="left", padx=(px(8), 0))
@@ -1339,7 +1486,7 @@ class Panel:
         t = tk.Text(feed.cuerpo, bg=C.hundido, fg=C.texto, relief="flat", bd=0, highlightthickness=0, wrap="word", state="disabled",
                     font=F["cuerpo"], cursor="arrow", tabs=(px(78),), spacing1=px(2), selectbackground=C.primario_cont,
                     selectforeground=C.texto, padx=0, pady=0)
-        barra_d = ttk.Scrollbar(feed.cuerpo, orient="vertical", command=t.yview, style="Luna.Vertical.TScrollbar")
+        barra_d = BarraFina(feed.cuerpo, t.yview)
         t.configure(yscrollcommand=barra_d.set)
         barra_d.pack(side="right", fill="y")
         t.pack(fill="both", expand=True)
@@ -1356,8 +1503,7 @@ class Panel:
         t.tag_configure("sistema", foreground=C.contorno, font=F["cuerpo_sm"], lmargin2=sangria, spacing3=px(10))
         self.txt_charla = t
 
-    def construir_donde(self, padre):
-        p = self.pagina_desplazable(padre)
+    def construir_donde(self, p):
         self.v_donde = tk.StringVar(value="lan")
         self.v_servidor = tk.StringVar()
         self.v_cuenta = tk.StringVar(value=CUENTAS["offline"])
@@ -1387,10 +1533,17 @@ class Panel:
             al_pulsar(t, lambda _e, v=valor: (self.v_donde.set(v), self.actualizar_donde()))
             self.tarjetas_modo[valor] = t
 
-        self.marco_servidor = tk.Frame(p, bg=C.tarjeta)
-        self.marco_servidor.pack(fill="x")
-        self.e_servidor = self.campo(self.marco_servidor, "Dirección del servidor (ej.: play.amigos.net o 123.45.67.89:25570)",
-                                     self.v_servidor, mono=True)
+        self.marco_opciones = tk.Frame(p, bg=C.tarjeta)
+        self.marco_opciones.pack(fill="x")
+        self.marco_lan = tk.Frame(self.marco_opciones, bg=C.tarjeta)
+        self.etiqueta(self.marco_lan, "Puerto LAN").pack(anchor="w", pady=(0, px(4)))
+        fila_puerto = tk.Frame(self.marco_lan, bg=C.tarjeta)
+        fila_puerto.pack(fill="x", pady=(0, px(16)))
+        Marca(fila_puerto, "Automático", self.v_auto, comando=self.actualizar_puerto).pack(side="left", padx=(0, px(16)))
+        self.e_puerto = Entrada(fila_puerto, self.v_puerto, mono=True, ancho=8, justificar="right")
+        self.marco_servidor = tk.Frame(self.marco_opciones, bg=C.tarjeta)
+        self.e_servidor = self.campo(self.marco_servidor, "Dirección del servidor", self.v_servidor, mono=True,
+                                     pista="play.amigos.net o 123.45.67.89:25570")
         bloque = tk.Frame(self.marco_servidor, bg=C.tarjeta)
         bloque.pack(fill="x", pady=(0, px(12)))
         self.etiqueta(bloque, f"Cuenta de {NOMBRE}").pack(anchor="w", pady=(0, px(4)))
@@ -1429,17 +1582,19 @@ class Panel:
         for valor, t in self.tarjetas_modo.items():
             elegido = self.v_donde.get() == valor
             t.colores(fondo=C.contenedor if elegido else C.hundido, borde=C.primario if elegido else C.borde)
-        self.e_servidor.estado(en_servidor)
-        self.combo_cuenta.configure(state="readonly" if en_servidor else "disabled")
+        # Cada opción enseña solo lo suyo.
+        for marco, visible in ((self.marco_lan, not en_servidor), (self.marco_servidor, en_servidor)):
+            if visible:
+                marco.pack(fill="x")
+            else:
+                marco.pack_forget()
         microsoft = self.cuenta() == "microsoft"
-        self.e_nombre_bot.estado(en_servidor and not microsoft)
+        self.e_nombre_bot.estado(not microsoft)
         self.lbl_cuenta.configure(text=(
             f"{NOMBRE} necesita su propia cuenta de Minecraft comprada (no puede ser la tuya, porque no se puede entrar dos veces). "
             "La primera vez el panel te mostrará un código para iniciar sesión en microsoft.com/link."
             if microsoft else
             f"Para servidores no premium (online-mode=false) y tu mundo LAN. Los servidores premium {g('la', 'lo')} rechazarán."))
-        if hasattr(self, "e_puerto"):
-            self.e_puerto.estado(not (en_servidor or self.v_auto.get()))
 
     def cuenta(self):
         return next((k for k, v in CUENTAS.items() if v == self.v_cuenta.get()), "offline")
@@ -1465,7 +1620,7 @@ class Panel:
         self.v_id = {clave: tk.StringVar() for clave in ("nombre", "creador", "fecha_creacion")}
         rejilla = tk.Frame(p, bg=C.tarjeta)
         rejilla.pack(fill="x", pady=(0, px(12)))
-        for col, (clave, texto) in enumerate((("nombre", "Nombre"), ("creador", "Creador"), ("fecha_creacion", "Fecha de creación (AAAA-MM-DD)"))):
+        for col, (clave, texto) in enumerate((("nombre", "Nombre"), ("creador", "Creador"), ("fecha_creacion", "Creada el (AAAA-MM-DD)"))):
             rejilla.columnconfigure(col, weight=1, uniform="id")
             b = tk.Frame(rejilla, bg=C.tarjeta)
             b.grid(row=0, column=col, sticky="we", padx=(0 if col == 0 else px(6), 0 if col == 2 else px(6)))
@@ -1489,9 +1644,9 @@ class Panel:
             self.voz_elegida(self.v_genero.get(), self.v_voz.get()), self.v_id["nombre"].get())).pack(side="left", anchor="s")
         self.poner_voces(env.get("ASISTENTE_VOZ", ""))
         self.etiqueta(p, "Propósito (para qué existe)").pack(anchor="w", pady=(0, px(4)))
-        marco = tk.Frame(p, bg=C.hundido, highlightthickness=1, highlightbackground=C.borde)
+        marco = Caja(p, fondo=C.hundido, radio=8, relleno=4)
         marco.pack(fill="x")
-        self.txt_proposito = tk.Text(marco, height=3, bg=C.hundido, fg=C.texto, insertbackground=C.texto, relief="flat", bd=0,
+        self.txt_proposito = tk.Text(marco.cuerpo, height=3, bg=C.hundido, fg=C.texto, insertbackground=C.texto, relief="flat", bd=0,
                                      wrap="word", font=F["cuerpo"], padx=px(10), pady=px(8), highlightthickness=0,
                                      selectbackground=C.primario_cont)
         self.txt_proposito.pack(fill="x")
@@ -1532,7 +1687,7 @@ class Panel:
             cab.pack(fill="x")
             self.icono(cab, icono, C.primario if i % 2 == 0 else C.secundario, "ico_lg").pack(side="left", padx=(0, px(8)))
             self.etiqueta(cab, nombre, "titulo", C.texto).pack(side="left")
-            marca = self.icono(cab, "check_box_outline_blank", C.contorno)
+            marca = tk.Label(cab, bg=C.hundido, bd=0)
             marca.pack(side="right")
             self.marcas_personalidad[clave] = marca
             d = self.etiqueta(t.cuerpo, descripcion)
@@ -1620,8 +1775,7 @@ class Panel:
         for clave, t in self.tarjetas_personalidad.items():
             elegida = clave in self.elegidas
             t.colores(fondo=C.contenedor if elegida else C.hundido, borde=C.primario if elegida else C.borde)
-            self.marcas_personalidad[clave].configure(text=ic("check_box" if elegida else "check_box_outline_blank"),
-                                                      fg=C.primario if elegida else C.contorno)
+            self.marcas_personalidad[clave].configure(image=casilla(elegida, False, C.primario if elegida else C.contorno, C.hundido))
         n = self.v_intensidad.get()
         self.lbl_intensidad.configure(text=f"{n}/10 · {nivel_intensidad(n)}")
         cuantas = len(self.elegidas)
@@ -1766,70 +1920,16 @@ class Panel:
         self.sistema(f"Memoria de {NOMBRE} borrada. Conserva solo su identidad.")
         self.raiz.after(800, self.mostrar_recuerdos)
 
-    def construir_cerebro(self, p):
-        cab = self.cabecera_tarjeta(p, "Cerebro — Motor de decisiones", grande=True, descripcion=(
-            "Registro interno de percepción del entorno, razonamiento de la IA y acciones enviadas a Minecraft."))
-        acciones = tk.Frame(cab, bg=C.tarjeta)
-        acciones.pack(side="right", anchor="n")
+    def construir_registro(self, p):
+        """Todo lo que pasa por dentro (cerebro, voz y orbe) en un solo sitio, con filtros."""
+        cab = self.cabecera_tarjeta(p, "Registro", grande=True, descripcion=(
+            f"Lo que {NOMBRE} ve, piensa, hace y dice por dentro. Si algo falla, mira aquí en «Errores»."))
         registro = Registro(p, vacio=f"Aquí verás lo que {NOMBRE} percibe, piensa y hace cuando pulses «Iniciar».")
-        Boton(acciones, "Limpiar", "delete_sweep", pequeno=True, comando=registro.vaciar).pack(side="right")
-        self.chip_ia = Pildora(acciones, "IA · en espera", fondo=C.primario_cont, color=C.sobre_primario_cont, borde=None,
-                               mono=True, redonda=False)
-        self.chip_ia.pack(side="right", padx=(0, px(8)))
-        self.kpi_cerebro = self.kpis(p, [("latencia", "Latencia promedio", C.secundario), ("acciones", "Acciones ejecutadas", C.texto),
-                                         ("ia", "IA en uso", C.primario)])
-        self.filtros(p, [("Todo", None), ("Percepción", "percepcion"), ("Razonamiento", "razonamiento"), ("Acciones", "accion"),
+        Boton(cab, "Limpiar", "delete_sweep", pequeno=True, comando=registro.vaciar).pack(side="right", anchor="n")
+        self.filtros(p, [("Todo", None), ("Juego", "percepcion"), ("Pensamiento", "razonamiento"), ("Acciones", "accion"), ("Voz", "voz"),
                          ("Errores", "error")], registro)
         registro.caja.pack(fill="both", expand=True)
-        self.registros["cerebro"] = registro
-
-    def construir_voz(self, p):
-        cab = self.cabecera_tarjeta(p, "Voz y micrófono", grande=True, descripcion=(
-            f"Reconocimiento de voz (Whisper) con la tecla V y síntesis de las respuestas (edge-tts) para {NOMBRE}."))
-        acciones = tk.Frame(cab, bg=C.tarjeta)
-        acciones.pack(side="right", anchor="n")
-        Boton(acciones, "Probar voz", "volume_up", color_icono=C.secundario, pequeno=True, comando=lambda: self.probar_voz(
-            leer_env().get("ASISTENTE_VOZ") or voz_por_defecto("chico" if ES_CHICO else "chica"), NOMBRE)).pack(side="right")
-        Pildora(acciones, "Atajo: Tecla V", fondo=C.secundario_cont, color=C.sobre_secundario_cont, borde=None, mono=True,
-                redonda=False).pack(side="right", padx=(0, px(8)))
-        tarjetas = tk.Frame(p, bg=C.tarjeta)
-        tarjetas.pack(fill="x", pady=(0, px(16)))
-        tarjetas.columnconfigure((0, 1), weight=1, uniform="v")
-        self.voz_info = {}
-        for col, (clave, titulo, icono, color) in enumerate((("entrada", "Entrada de audio", "graphic_eq", C.secundario),
-                                                             ("salida", "Salida de voz (TTS)", "record_voice_over", C.primario))):
-            t = Caja(tarjetas, fondo=C.hundido, radio=8, relleno=16)
-            t.grid(row=0, column=col, sticky="nsew", padx=(0, px(6)) if col == 0 else (px(6), 0))
-            fila = tk.Frame(t.cuerpo, bg=C.hundido)
-            fila.pack(fill="x", pady=(0, px(10)))
-            self.etiqueta(fila, titulo, "titulo", C.texto).pack(side="left")
-            self.icono(fila, icono, color).pack(side="right")
-            linea1 = self.etiqueta(t.cuerpo, "", "mono_sm")
-            linea1.pack(anchor="w", pady=(0, px(8)))
-            fila2 = tk.Frame(t.cuerpo, bg=C.hundido)
-            fila2.pack(fill="x")
-            izquierda = self.etiqueta(fila2, "", "mono_sm")
-            izquierda.pack(side="left")
-            derecha = self.etiqueta(fila2, "", "mono_sm")
-            derecha.pack(side="right")
-            self.voz_info[clave] = (linea1, izquierda, derecha)
-        self.pintar_voz()
-        registro = Registro(p, vacio=f"Activa «Voz y micrófono» y pulsa «Iniciar». Luego mantén V para hablarle a {NOMBRE}.")
-        registro.caja.pack(fill="both", expand=True)
-        self.registros["voz"] = registro
-
-    def pintar_voz(self):
-        comp = self.componentes["voz"]
-        env = leer_env()
-        genero = "chico" if ES_CHICO else "chica"
-        voz = dict(VOCES[genero]).get(env.get("ASISTENTE_VOZ", ""), VOCES[genero][0][1])
-        entrada, salida = self.voz_info["entrada"], self.voz_info["salida"]
-        entrada[0].configure(text="Micrófono predeterminado del sistema")
-        entrada[1].configure(text=f"Estado: {comp.detalle or 'apagado'}")
-        entrada[2].configure(text=f"{self.contadores['oidas']} frases oídas")
-        salida[0].configure(text=voz)
-        salida[1].configure(text="edge-tts · gratis")
-        salida[2].configure(text=f"{self.contadores['dichas']} frases dichas")
+        self.registros["registro"] = registro
 
     def construir_orbe(self, p):
         cab = self.cabecera_tarjeta(p, "Orbe", grande=True, descripcion=(
@@ -1891,10 +1991,13 @@ class Panel:
             "el foco a Minecraft."))
         pasos.pack(anchor="w", fill="x", pady=(px(8), 0))
         d.bind("<Configure>", lambda e: pasos.configure(wraplength=max(200, e.width)), add="+")
+        self.lbl_orbe = self.etiqueta(p, "")
+        self.lbl_orbe.pack(anchor="w")
 
-        registro = Registro(p, vacio="El orbe se abre al pulsar «Iniciar» (o «Probar orbe»).")
-        registro.caja.pack(fill="both", expand=True)
-        self.registros["orbe"] = registro
+
+    def aviso_orbe(self, texto, error=False):
+        self.lbl_orbe.configure(text=texto, fg=C.sobre_peligro_cont if error else C.tenue)
+        self.registros["registro"].agregar("Orbe", texto, C.primario, "voz", error=error)
 
     def ver_estado_orbe(self, estado):
         self.vista_estado = estado
@@ -1982,7 +2085,7 @@ class Panel:
             for delante, x, y, d, color in granos:
                 if delante:
                     lienzo.create_oval(x - d, y - d, x + d, y + d, outline="", fill=color)
-        self.raiz.after(33, self.animar_orbe)
+        self.raiz.after(33 if self.pagina_actual == "orbe" else 400, self.animar_orbe)
 
     def leer_orbe(self):
         try:
@@ -2017,11 +2120,11 @@ class Panel:
         try:
             ARCHIVO_ORBE.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
         except OSError as error:
-            self.registros["orbe"].agregar("Orbe", f"No pude guardar: {error}", error=True)
+            self.aviso_orbe(f"No pude guardar: {error}", error=True)
             return
-        self.registros["orbe"].agregar("Orbe", f"Guardado: {'se abre' if config['activo'] else 'no se abre'} al iniciar, "
-                                               f"fondo {fondo}, {self.v_orbe_pos.get().lower()}, {tamano.lower()}, "
-                                               f"subtítulos {'sí' if config['globo'] else 'no'}.", C.primario)
+        self.aviso_orbe(f"Guardado: {'se abre' if config['activo'] else 'no se abre'} al iniciar, "
+                        f"fondo {fondo}, {self.v_orbe_pos.get().lower()}, {tamano.lower()}, "
+                        f"subtítulos {'sí' if config['globo'] else 'no'}.")
         if self.componentes["orbe"].vivo:
             self.probar_orbe()  # se reabre con la configuración nueva
 
@@ -2034,7 +2137,7 @@ class Panel:
             except subprocess.TimeoutExpired:
                 pass
         self.lanzar("orbe", [python_consola(), "voice_orb.py"], CARPETA_VOZ)
-        self.registros["orbe"].agregar("Estado", f"Orbe abierto: captura la ventana «{NOMBRE} Orbe» en tu programa de directo.", C.tenue)
+        self.aviso_orbe(f"Orbe abierto: captura la ventana «{NOMBRE} Orbe» en tu programa de directo.")
         self.raiz.after(3000, lambda: self.componentes["orbe"].vivo and self.cambiar_estado("orbe", "listo", "en pantalla"))
 
     def construir_tiktok(self, p):
@@ -2072,35 +2175,6 @@ class Panel:
         threading.Thread(target=enviar, daemon=True).start()
 
     # ---------------------------------------------------------- columna derecha
-    def construir_estadisticas(self, padre):
-        tarjeta = Caja(padre)
-        tarjeta.pack(fill="x")
-        t = tarjeta.cuerpo
-        cab = self.cabecera_tarjeta(t, "Consumo", "monitoring")
-        cab.pack_configure(pady=(0, px(2)))
-        self.etiqueta(t, "CPU = % del procesador entero").pack(anchor="w", pady=(0, px(12)))
-        self.filas_stats = {}
-        nombres = [("cerebro", "Cerebro"), ("voz", "Voz"), ("orbe", "Orbe"), ("tiktok", "TikTok"), ("luna", f"{NOMBRE} en total"),
-                   ("minecraft", "Minecraft"), ("sistema", "Todo el PC")]
-        for clave, nombre in nombres:
-            if clave == "luna":
-                tk.Frame(t, bg=C.borde, height=1).pack(fill="x", pady=(px(2), px(10)))
-            fila = tk.Frame(t, bg=C.tarjeta)
-            fila.pack(fill="x")
-            estilo, color = ("etiqueta", C.primario) if clave == "luna" else ("etiqueta", C.secundario) if clave == "sistema" else ("cuerpo_sm", C.texto)
-            self.etiqueta(fila, nombre, estilo, color).pack(side="left")
-            valor = self.etiqueta(fila, "apagado", "mono_sm")
-            valor.pack(side="right")
-            barra = Barra(t, alto=8 if clave == "sistema" else 6)
-            barra.pack(fill="x", pady=(px(4), px(12)))
-            self.filas_stats[clave] = (valor, barra)
-        pie = tk.Frame(t, bg=C.tarjeta)
-        pie.pack(fill="x")
-        self.lbl_ia = self.etiqueta(pie, "IA: —", "mono_sm")
-        self.lbl_ia.pack(side="left")
-        self.lbl_req = self.etiqueta(pie, "0 req/m", "mono_sm")
-        self.lbl_req.pack(side="right")
-
     def construir_skin(self, padre):
         tarjeta = Caja(padre)
         tarjeta.pack(fill="x", pady=(px(16), 0))
@@ -2258,11 +2332,18 @@ class Panel:
             self.sistema("Configuración guardada en .env")
 
     def actualizar_puerto(self):
-        servidor = getattr(self, "v_donde", None) is not None and self.v_donde.get() == "servidor"
-        self.e_puerto.estado(not (self.v_auto.get() or servidor))
+        # Con «Automático» no hay nada que escribir: el número sobra.
+        if self.v_auto.get():
+            self.e_puerto.pack_forget()
+        else:
+            self.e_puerto.pack(side="left")
 
     def actualizar_tiktok(self):
-        self.e_tiktok.estado(self.v_tiktok.get())
+        # El usuario solo hace falta si se va a conectar.
+        if self.v_tiktok.get():
+            self.marco_tiktok.pack(fill="x", before=self.btn_guardar)
+        else:
+            self.marco_tiktok.pack_forget()
 
     # ----------------------------------------------------------- arranque
     def entorno(self):
@@ -2371,8 +2452,6 @@ class Panel:
                     normal = codigo == 0 or self.cerrando or self.deteniendo or clave == "orbe"
                     self.cambiar_estado(clave, "apagado" if normal else "error", "apagado" if normal else f"se cerró ({codigo})")
                     self.revisar_general()
-                elif tipo == "stats":
-                    self.mostrar_stats(dato)
                 elif tipo == "llamar":
                     dato()
                 elif tipo == "detenido":
@@ -2399,24 +2478,19 @@ class Panel:
         error = bool(PATRON_ERROR.search(linea)) or (not m and bool(re.match(r"\s+at |\w*Error\b", linea)))
         if clave == "cerebro":
             categoria = ("razonamiento" if etiqueta in RAZONAMIENTO else "percepcion" if etiqueta in PERCEPCION else "accion")
-            self.registros["cerebro"].agregar(etiqueta, mensaje, color_etiqueta(etiqueta), categoria, error=error)
+            self.registros["registro"].agregar(etiqueta, mensaje, color_etiqueta(etiqueta), categoria, error=error)
             self.interpretar_cerebro(linea)
         elif clave == "voz":
-            nombre = {"Tú": "STT", "Oído": "STT", "Luna": "TTS", "Voz": "TTS"}.get(etiqueta, etiqueta)
-            self.registros["voz"].agregar(nombre, mensaje, color_etiqueta(etiqueta), error=error)
+            nombre = {"Tú": "Oído", "Luna": "Voz"}.get(etiqueta, etiqueta)
+            self.registros["registro"].agregar(nombre, mensaje, color_etiqueta(etiqueta), "voz", error=error)
             if "[Oído] Cargando" in linea:
                 self.cambiar_estado("voz", "arrancando", "cargando Whisper…")
             elif "[Luna] Conectada" in linea:
                 self.cambiar_estado("voz", "listo", "pulsa V para hablar")
             elif "Sin conexión" in linea:
                 self.cambiar_estado("voz", "esperando", "esperando al cerebro")
-            elif etiqueta == "Tú":
-                self.contadores["oidas"] += 1
-            elif etiqueta == "Luna" and not re.search(r"Conectada|Sin conexión|apagados", mensaje):
-                self.contadores["dichas"] += 1
-            self.pintar_voz()
         elif clave == "orbe":
-            self.registros["orbe"].agregar(etiqueta, mensaje, color_etiqueta(etiqueta), error=error)
+            self.registros["registro"].agregar(etiqueta, mensaje, color_etiqueta(etiqueta), "voz", error=error)
             self.cambiar_estado("orbe", "listo", "en pantalla")
         elif clave == "tiktok":
             self.al_recibir_tiktok(etiqueta, mensaje, error)
@@ -2459,9 +2533,6 @@ class Panel:
         elif etiqueta == "TikTok":
             self.charla("TikTok", resto, "tiktok")
         elif etiqueta in ("Plan", "Agente"):
-            if etiqueta == "Plan":
-                self.contadores["acciones"] += 1
-                self.kpi_cerebro["acciones"].configure(text=str(self.contadores["acciones"]))
             if self.mostrar_acciones.get():
                 self.charla("acción", resto, "accion")
         elif etiqueta == "Cuenta":
@@ -2486,26 +2557,13 @@ class Panel:
         self.revisar_general()
 
     def al_usar_ia(self, resto):
-        """[IA] accion -> groq120 (744 ms): latencia, proveedor y peticiones por minuto."""
-        m = re.match(r"(\w+) -> (\w+) \((\d+) ms\)", resto)
+        """"[IA] charla -> gemini (744 ms) · quedan 80/100 hoy": qué IA respondió y cuánta cuota le queda."""
+        m = re.match(r"\w+ -> (\w+) \(\d+ ms\)", resto)
         if not m:
-            self.lbl_ia.configure(text=f"IA: {resto[:60]}")
-            return
-        ruta, proveedor, ms = m.group(1), m.group(2), int(m.group(3))
-        nombre = NOMBRES_IA.get(proveedor, proveedor)
-        self.latencias.append(ms)
-        ahora = time.time()
-        self.peticiones.append(ahora)
-        while self.peticiones and ahora - self.peticiones[0] > 60:
-            self.peticiones.popleft()
-        self.kpi_cerebro["latencia"].configure(text=f"{round(sum(self.latencias) / len(self.latencias))} ms")
-        self.kpi_cerebro["ia"].configure(text=nombre)
-        respaldo = proveedor.endswith("_2") or proveedor.startswith("gemma")
-        self.chip_ia.poner(f"{nombre} · {'respaldo' if respaldo else 'principal'}")
-        self.lbl_ia.configure(text=f"IA: {nombre} ({ruta})")
-        quedan = re.search(r"quedan (\d+)/(\d+)", resto)
-        self.lbl_req.configure(text=f"{len(self.peticiones)} req/m" + (f" · quedan {quedan.group(1)}" if quedan else ""),
-                               fg=C.aviso if quedan and int(quedan.group(1)) < 15 else C.tenue)
+            return  # los avisos de cuota y los fallos ya salen en «Registro»
+        self.lbl_ia.configure(text=f"IA: {NOMBRES_IA.get(m.group(1), m.group(1))}")
+        quedan = re.search(r"quedan (\d+)/", resto)
+        self.lbl_req.configure(text=f"quedan {quedan.group(1)}" if quedan else "", fg=C.aviso if quedan and int(quedan.group(1)) < 15 else C.tenue)
 
     # ---------------------------------------------------------------- envío
     def enviar_mensaje(self):
@@ -2529,62 +2587,6 @@ class Panel:
             return
         datos = {"usuario": self.v_espectador.get().strip() or "espectador_prueba", "regalo": "Rosa", "cantidad": 5}
         self.enviar_ws("REGALO:" + json.dumps(datos, ensure_ascii=False), "No pude enviar el regalo de prueba.")
-
-    # -------------------------------------------------------- estadísticas
-    def hilo_estadisticas(self):
-        nucleos = psutil.cpu_count() or 1
-        ram_total = psutil.virtual_memory().total
-        cache = {}
-
-        def medir(procesos):
-            cpu = ram = 0.0
-            for p in procesos:
-                try:
-                    vivo = cache.setdefault(p.pid, p)
-                    cpu += vivo.cpu_percent(None) / nucleos
-                    ram += vivo.memory_info().rss
-                except psutil.Error:
-                    cache.pop(p.pid, None)
-            return cpu, ram
-
-        psutil.cpu_percent(None)
-        while True:
-            time.sleep(2)
-            datos = {}
-            total_cpu = total_ram = 0.0
-            for clave, comp in self.componentes.items():
-                if comp.vivo:
-                    try:
-                        cpu, ram = medir(arbol(psutil.Process(comp.proceso.pid)))
-                    except psutil.Error:
-                        cpu, ram = 0.0, 0.0
-                    datos[clave] = (cpu, ram)
-                    total_cpu += cpu
-                    total_ram += ram
-                else:
-                    datos[clave] = None
-            datos["luna"] = (total_cpu, total_ram) if any(datos.values()) else None
-            java = [p for p in psutil.process_iter(["name"]) if (p.info["name"] or "").lower() in ("javaw.exe", "java.exe")]
-            datos["minecraft"] = medir(java) if java else None
-            memoria = psutil.virtual_memory()
-            datos["sistema"] = (psutil.cpu_percent(None), memoria.total - memoria.available)
-            datos["_ram_total"] = ram_total
-            self.cola.put(("stats", datos))
-
-    def mostrar_stats(self, datos):
-        ram_total = datos["_ram_total"]
-        for clave, (valor, barra) in self.filas_stats.items():
-            medida = datos.get(clave)
-            if not medida:
-                valor.configure(text="apagado")
-                barra.valor(0)
-                continue
-            cpu, ram = medida
-            gb = ram / 1024 ** 3
-            texto_ram = f"{gb:.1f} GB" if gb >= 1 else f"{ram / 1024 ** 2:.0f} MB"
-            # Corto para que quepa junto al nombre en la columna de 292 px.
-            valor.configure(text=f"CPU {cpu:.0f}% · {texto_ram}" + (f" ({100 * ram / ram_total:.0f}%)" if clave == "sistema" else ""))
-            barra.valor(min(100, cpu))
 
     # --------------------------------------------------------------- textos
     def anadir(self, widget, texto, *etiquetas):
@@ -2634,10 +2636,8 @@ class Panel:
         comp = self.componentes[clave]
         comp.estado, comp.detalle = estado, detalle
         punto, etiqueta = self.puntos[clave]
-        punto.itemconfigure("p", fill=ESTADOS[estado])
+        punto.configure(image=punto_color(ESTADOS[estado]))
         etiqueta.configure(text=detalle)
-        if clave == "voz":
-            self.pintar_voz()
 
     def revisar_general(self):
         if not any(c.vivo for c in self.componentes.values()):

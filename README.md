@@ -79,13 +79,14 @@ No compartas `.env` ni lo muestres en directo.
 
 | Zona del panel | Qué hay |
 |---|---|
-| Configuración | Nick, puerto (automático o manual), 2 claves de Groq y 2 de Gemini (ocultas, con 👁 para verlas; la segunda de cada una es opcional), voz y micrófono y TikTok. *Guardar configuración* lo escribe en `.env` |
-| Estado | Un punto por parte: gris apagado, amarillo arrancando o esperando, verde listo, rojo error. Incluye el puerto LAN en que entró |
+| Configuración | Nick, claves de Groq y Gemini (ocultas, con 👁 para verlas; en *Segundas claves* caben otras dos, opcionales), voz y micrófono y TikTok. *Guardar configuración* lo escribe en `.env` |
+| Estado | Un punto por parte: gris apagado, amarillo arrancando o esperando, verde listo, rojo error. Incluye el puerto LAN en que entró y, abajo, qué IA respondió la última vez y cuántas peticiones le quedan hoy |
 | Conversación | Lo que dices tú (por voz o escrito), lo que responde Luna, los comentarios de TikTok y sus acciones. Abajo puedes **escribirle a Luna** sin usar la voz |
+| Dónde jugar | Tu mundo LAN (con el puerto automático o a mano) o un servidor, versión de Minecraft y chat del juego |
 | Identidad y memoria | Quién es, su voz, su **personalidad** (con intensidad) y lo que ha aprendido |
-| Cerebro | Latencia media de la IA, acciones hechas, qué IA responde ahora y el registro con filtros (percepción, razonamiento, acciones, errores) |
-| Voz / Orbe / TikTok | Estado y registro de cada parte. En *Orbe*: si se abre al iniciar y los subtítulos (los dos vienen desactivados: actívalos para el directo), **fondo** (oscuro, verde o transparente), posición, tamaño y cómo capturarlo. En *TikTok*: espectadores, comentarios y regalos, con filtros |
-| Consumo | CPU y RAM de cada parte, de Luna en total, de Minecraft y del PC, cada 2 s. Abajo, qué IA respondió la última vez y cuántas peticiones lleva por minuto |
+| Orbe | Si se abre al iniciar y los subtítulos (los dos vienen desactivados: actívalos para el directo), **fondo** (oscuro, verde o transparente), posición, tamaño y cómo capturarlo |
+| TikTok | Espectadores, comentarios y regalos, con filtros |
+| Registro | Todo lo que pasa por dentro (juego, pensamiento, acciones, voz y errores), con filtros. Si algo falla, mira aquí |
 
 El panel usa las fuentes y los iconos de `recursos/fuentes` (licencias libres, ver `LICENCIAS.txt`); si faltan, usa las de Windows.
 
@@ -171,7 +172,7 @@ Cómo funciona: Luna entra en LAN sin cuenta, así que el juego le pone una skin
 
 **Sobre `Luna AI.exe`:** solo empaqueta el panel. El cerebro, la voz, el orbe y TikTok los sigue leyendo de sus carpetas con tu Node y tu Python 3.13, así que el `.exe` debe estar en la raíz del proyecto y no hay que recompilarlo al cambiar `bot.js` ni los `.py` de `sentidos-voz`. Si cambias `panel_luna.py`, ejecuta `crear_exe.bat`. Al ser un programa sin firma digital, Windows SmartScreen o el antivirus pueden avisar la primera vez: *Más información → Ejecutar de todas formas*.
 
-**El puerto LAN se detecta solo** en cada partida: Luna escucha el anuncio que Minecraft envía por la red local (el mismo del menú Multijugador) y, si no lo oye, pregunta a Windows en qué puerto escucha el juego. Si reabres la partida, lo vuelve a buscar al reconectar. Para forzar uno, desmarca *Automático* en el panel y escríbelo.
+**El puerto LAN se detecta solo** en cada partida: Luna escucha el anuncio que Minecraft envía por la red local (el mismo del menú Multijugador) y, si no lo oye, pregunta a Windows en qué puerto escucha el juego. Si reabres la partida, lo vuelve a buscar al reconectar. Para forzar uno, desmarca *Automático* en la pestaña *Dónde jugar* y escríbelo.
 
 ### Consumo medido (Ryzen 5 5600G, 12 hilos, 31 GB)
 
@@ -262,7 +263,7 @@ Cada cosa que le dices es **una sola petición**: en ella decide qué contesta, 
 
 **Lo que no gasta nada:** las órdenes cortas y claras, la charla corta ("hola", "gracias", "jaja", "chau"), el "ok" suelto, el resumen al terminar una orden y las frases fantasma del micrófono (ver la sección de órdenes).
 
-En el plan gratuito de Groq cada modelo da **100 peticiones al día por clave** (y 8000 tokens/min): con dos claves y tres modelos son unas 600 al día. Luna lee en cada respuesta cuánto queda y salta sola al siguiente modelo o clave antes de que se acabe; en el panel (Consumo) verás «quedan N». Google no dice cuántas quedan: el registro muestra «N usadas hoy» y tus límites están en https://aistudio.google.com. Si queda poca cuota, los comentarios espontáneos y las reacciones usan frases sin IA para guardar la cuota para tus órdenes y la charla. Tus límites de Groq están en https://console.groq.com/settings/limits.
+En el plan gratuito de Groq cada modelo da **100 peticiones al día por clave** (y 8000 tokens/min): con dos claves y tres modelos son unas 600 al día. Luna lee en cada respuesta cuánto queda y salta sola al siguiente modelo o clave antes de que se acabe; en el panel (*Estado*) verás «quedan N». Google no dice cuántas quedan: el registro muestra «N usadas hoy» y tus límites están en https://aistudio.google.com. Si queda poca cuota, los comentarios espontáneos y las reacciones usan frases sin IA para guardar la cuota para tus órdenes y la charla. Tus límites de Groq están en https://console.groq.com/settings/limits.
 
 Ante un `429`, el proveedor queda en pausa el tiempo que indique la API (o hasta que se renueve la cuota del día) y se usa el siguiente. **Para que dure más:** en el panel, pestaña *TikTok*, sube «Tiempo entre respuestas a «!ia»» a 20-30 s si tu chat escribe mucho (`TIKTOK_COOLDOWN_S`), y en *Identidad* pon «Comentarios espontáneos» en «Solo frases (sin IA)» o «Apagados» (`LUNA_COMENTARIOS`) en sesiones largas. Los modelos se pueden cambiar en `.env` con `LUNA_MODELO_GROQ`, `LUNA_MODELO_GROQ_ACCIONES`, `LUNA_MODELO_GEMINI` y `LUNA_MODELO_GEMMA`.
 
@@ -317,7 +318,7 @@ Mantén Minecraft en **26.1**: algunos mods (como Sodium 0.9 o Iris 1.11) exigen
 
 ## 10. Compartir con otras personas (instalador)
 
-`py -3.13 crear_instalador.py` crea `%LOCALAPPDATA%\LunaAI-build\LunaAI-Setup-1.2.0.exe` (necesita [NSIS](https://nsis.sourceforge.io) 3: `winget install NSIS.NSIS`; licencia zlib, libre también para uso comercial). El instalador:
+`py -3.13 crear_instalador.py` crea `%LOCALAPPDATA%\LunaAI-build\LunaAI-Setup-1.2.1.exe` (necesita [NSIS](https://nsis.sourceforge.io) 3: `winget install NSIS.NSIS`; licencia zlib, libre también para uso comercial). El instalador:
 
 - Lleva todo dentro: el panel, `bot.js` y sus librerías, la voz, el orbe y TikTok, **Node.js y Python portátiles** con sus librerías. Quien lo instale no necesita instalar nada más.
 - **No lleva tus datos**: ni `.env` (tus claves), ni la memoria, ni la sesión de Microsoft, ni tu skin.
