@@ -117,7 +117,7 @@ def archivos():
     paso("Archivos del proyecto (sin tus datos)")
     bot = DIST / "bot-minecraft"
     bot.mkdir(parents=True, exist_ok=True)
-    for f in ("bot.js", "alma.js", "package.json"):
+    for f in ("bot.js", "alma.js", "entender.js", "aventura.js", "package.json"):
         shutil.copy2(RAIZ / "bot-minecraft" / f, bot / f)
     for f in ("panel_luna.py", "skin_luna.py"):  # el panel se abre con el Python incluido (pythonw)
         shutil.copy2(RAIZ / f, DIST / f)

@@ -80,6 +80,7 @@ MAX_FRASES_EN_COLA = 4
 VOCABULARIO = (
     f"{NOMBRE}, Minecraft, pica troncos, roble, piedra, carbón, hierro, craftea, espada, pico, "
     f"mesa, cofre, guarda, casa, mina, sígueme, quédate {'quieto' if ES_CHICO else 'quieta'}, dame tus cosas. "
+    "Recoge una flor y conviértela en tinte. Ven, sígueme, no te quedes. Vamos a buscar una aldea. Quita la mesa de crafteo. Pásamela. "
     "¿Y qué más? ¿Qué hacemos? ¿Cómo estás? Creeper, zombi, antorchas, vamos a explorar."
 )
 
@@ -241,11 +242,13 @@ class Sentidos:
                 await self.enviar("ESCUCHANDO:0")
 
             if duracion >= DURACION_MIN_S:
+                soltado = time.monotonic()
                 texto = await asyncio.to_thread(self.transcribir, audio)
                 if len(texto) > 1 and FANTASMAS_WHISPER.search(texto):
                     print(f"[Oído] Ignorado (ruido que Whisper confundió con texto): {texto}")
                 elif len(texto) > 1:
                     print(f"[Tú] {texto}")
+                    print(f"[Tiempo] Tardé {time.monotonic() - soltado:.1f} s en entender {duracion:.1f} s de voz.")
                     await self.enviar(f"VOZ:{texto}")
             while duracion >= DURACION_MAX_S and self.presionado():
                 await asyncio.sleep(0.05)  # tecla atascada: espera a que se suelte
@@ -255,6 +258,8 @@ class Sentidos:
             audio,
             language="es",
             beam_size=1,
+            # Sin esto, con frases repetidas ("ven, ven, ven") Whisper vuelve a empezar hasta 5 veces: tardaba 16 s.
+            temperature=0.0,
             vad_filter=True,
             condition_on_previous_text=False,
             initial_prompt=VOCABULARIO,

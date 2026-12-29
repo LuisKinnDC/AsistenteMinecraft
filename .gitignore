@@ -5,6 +5,8 @@ __pycache__/
 bot-minecraft/memoria_luna.json*
 sentidos-voz/orb_config.json
 bot-minecraft/memoria_luna.db*
+registro.log
+registro_anterior.log
 Luna AI.exe
 build/
 *.spec
@@ -22,3 +24,6 @@ capturasMinecraft/
 
 # Lista de tareas personal (no se publica)
 PENDIENTES.md
+
+# Plantilla de diseño del panel (no se publica)
+UI.html

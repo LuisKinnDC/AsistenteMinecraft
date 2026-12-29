@@ -18,6 +18,8 @@ Compañera autónoma para **Minecraft Java 26.1 (LAN)**: juega, conversa por voz
 |---|---|
 | `bot-minecraft/bot.js` | Cerebro: WebSocket, IA, memoria y control de la jugadora |
 | `bot-minecraft/alma.js` | Cómo es: carácter, estado de ánimo, forma de hablar, frases sin IA y prompts |
+| `bot-minecraft/entender.js` | Lo que entiende sin IA: órdenes, objetos en español, cantidades y preguntas rápidas |
+| `bot-minecraft/aventura.js` | Viajes peligrosos: portales, Nether, dragón, islas del End y élitros |
 | `sentidos-voz/sentidos.py` | Oído (tecla `V`) y voz |
 | `sentidos-voz/voice_orb.py` | Orbe propio (luna con anillo de estrellas) con los subtítulos debajo (ventana capturable) |
 | `sentidos-voz/tiktok_luna.py` | Comentarios `!ia` y regalos |
@@ -86,7 +88,7 @@ No compartas `.env` ni lo muestres en directo.
 | Identidad y memoria | Quién es, su voz, su **personalidad** (con intensidad) y lo que ha aprendido |
 | Orbe | Si se abre al iniciar y los subtítulos (los dos vienen desactivados: actívalos para el directo), **fondo** (oscuro, verde o transparente), posición, tamaño y cómo capturarlo |
 | TikTok | Espectadores, comentarios y regalos, con filtros |
-| Registro | Todo lo que pasa por dentro (juego, pensamiento, acciones, voz y errores), con filtros. Si algo falla, mira aquí |
+| Registro | Todo lo que pasa por dentro (juego, pensamiento, acciones, voz y errores), con filtros. Si algo falla, mira aquí. Se guarda en `registro.log` (solo en tu PC) para revisarlo después |
 
 El panel usa las fuentes y los iconos de `recursos/fuentes` (licencias libres, ver `LICENCIAS.txt`); si faltan, usa las de Windows.
 
@@ -136,6 +138,31 @@ En **Forma de hablar** eliges de dónde es: Perú, México, Argentina, Colombia,
 La **intensidad** (1-10) decide cuánto se nota. Se aplica al momento, también en pleno directo. Aunque esté en 10 nunca insulta de verdad (físico, origen, género…) ni dice groserías fuertes, para que TikTok no penalice el directo.
 
 Además **reacciona a lo que pasa** con su personalidad: cuando mueres (y de qué), cuando consigues un logro, cuando te golpean, cuando muere ella, cuando le pegas tú, cuando ve un monstruo y cuando llega un regalo.
+
+### Lo que entiende sin IA
+
+Las órdenes claras no gastan peticiones y empiezan al instante, también si la IA está ocupada o sin cuota:
+
+- **Ir contigo:** «ven», «vamos», «sígueme, no te quedes», «ven a donde estoy», «vamos a buscar una aldea». Si te alejaste tanto que ya no te ve, va hacia donde indica la barra localizadora (Minecraft 1.21.6 o posterior) o al último sitio donde te vio. Si no hay camino andando, escala o excava. Si en 30 segundos no consigue acercarse, te pide ayuda y descansa; lo vuelve a intentar si te mueves, si la llamas o al minuto.
+- **Conseguir y dar:** «trae 4 troncos», «recoge una flor», «préstame un pico de madera», «pásamela». Si no lo lleva, primero lo consigue.
+- **Fabricar:** «hazme un pico y una espada de madera», «busca una flor y hazla tinte», «hazme un tinte rojo».
+- **Horno y mochila:** «pon el hierro en el horno», «cocina la carne», «mejora tu pico», «bota las cosas de madera». Si la llamas mientras algo se cocina, va contigo y luego vuelve a recogerlo.
+- **Preguntas:** «¿dónde estás?», «¿qué llevas?», «¿tienes madera?», «¿es de noche?».
+
+Lo que no entiende entero va a la IA, como siempre.
+
+### Nether, End y élitros
+
+- **Prepararse:** «prepárate» (toma de los cofres una armadura, comida, pico, espada, arco, flechas, bloques y algo de oro), «toma del cofre una armadura y comida», «equípate», «toma la cama como punto de respawn».
+- **Oro en el Nether:** antes de cruzar se pone una pieza de oro, si tiene o hay en un cofre cercano, para que los piglins no la ataquen.
+- **Portales:** «entra al portal», «volvamos al mundo normal». Si la llevas detrás y cruzas, te sigue. El portal tiene que estar encendido: no lo construye ella.
+- **Vacío y lava:** «haz un puente». Construye recto y agachada; sin bloques suficientes no se asoma y te los pide.
+- **Cristales:** «revienta los cristales». Con arco y flechas, levanta una torre en el centro y dispara desde arriba; a los que tienen barrotes sube uno por uno.
+- **Dragón:** «mata al dragón». Necesita espada; con arco, flechas, comida y bloques rompe también los cristales. Si va mal de vida, se aparta y se cura antes de seguir.
+- **Islas de fuera:** «entra al portal chiquito» (necesita una perla de ender) y «busca los élitros».
+- **Volar:** «vuela hacia mí», con élitros y cohetes.
+
+Está probado en partidas reales con equipo de diamante: cristales, dragón, y Nether de ida y vuelta. Con ghasts y shulkers todavía no. Si muere al otro lado de un portal que tiene cerca, vuelve a cruzar por sus cosas (hasta 3 veces).
 
 ### Lo que siente
 
@@ -318,7 +345,7 @@ Mantén Minecraft en **26.1**: algunos mods (como Sodium 0.9 o Iris 1.11) exigen
 
 ## 10. Compartir con otras personas (instalador)
 
-`py -3.13 crear_instalador.py` crea `%LOCALAPPDATA%\LunaAI-build\LunaAI-Setup-1.2.1.exe` (necesita [NSIS](https://nsis.sourceforge.io) 3: `winget install NSIS.NSIS`; licencia zlib, libre también para uso comercial). El instalador:
+`py -3.13 crear_instalador.py` crea `%LOCALAPPDATA%\LunaAI-build\LunaAI-Setup-1.2.7.exe` (necesita [NSIS](https://nsis.sourceforge.io) 3: `winget install NSIS.NSIS`; licencia zlib, libre también para uso comercial). El instalador:
 
 - Lleva todo dentro: el panel, `bot.js` y sus librerías, la voz, el orbe y TikTok, **Node.js y Python portátiles** con sus librerías. Quien lo instale no necesita instalar nada más.
 - **No lleva tus datos**: ni `.env` (tus claves), ni la memoria, ni la sesión de Microsoft, ni tu skin.

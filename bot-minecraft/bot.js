@@ -8,6 +8,8 @@
  *  - Jugadora autónoma de Minecraft (Mineflayer)
  *  - Memoria persistente en memoria_luna.db (SQLite)
  *  - Carácter, ánimo y forma de hablar: alma.js
+ *  - Órdenes que se entienden sin IA: entender.js
+ *  - Portales, Nether, dragón, islas del End y élitros: aventura.js
  *
  * Uso:  pnpm start [puerto_lan]
  */
@@ -27,6 +29,8 @@ const dgram = require('node:dgram');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
 const crearAlma = require('./alma');
+const lengua = require('./entender');
+const crearAventura = require('./aventura');
 
 // ============================================================================
 // 1. CONFIGURACIÓN (se edita en el archivo .env de la raíz del proyecto)
@@ -162,6 +166,7 @@ function cargarMemoria() {
     return;
   }
   for (const l of db.prepare('SELECT * FROM lugares').all()) memoria.lugares[l.nombre] = { x: l.x, y: l.y, z: l.z };
+  for (const [k, d] of Object.entries(leerJson(leerEstado('dimensiones') || '{}') || {})) if (memoria.lugares[k]) memoria.lugares[k].dim = d;
   for (const e of db.prepare('SELECT * FROM estaciones').all()) memoria.estaciones[e.tipo]?.push({ x: e.x, y: e.y, z: e.z });
   for (const a of db.prepare('SELECT * FROM avistamientos').all()) memoria.avistamientos[a.tipo] = { x: a.x, y: a.y, z: a.z, hora: a.hora };
   memoria.historial = db.prepare('SELECT rol, texto FROM charla ORDER BY id DESC LIMIT 20').all().reverse().map((c) => ({ rol: c.rol, texto: c.texto }));
@@ -187,7 +192,7 @@ function guardarMemoria() {
     db.exec('DELETE FROM lugares; DELETE FROM estaciones; DELETE FROM avistamientos;');
     for (const [nombre, l] of Object.entries(memoria.lugares)) db.prepare('INSERT INTO lugares VALUES (?, ?, ?, ?)').run(nombre, l.x, l.y, l.z);
     for (const [tipo, lista] of Object.entries(memoria.estaciones)) {
-      for (const e of lista) db.prepare('INSERT OR IGNORE INTO estaciones VALUES (?, ?, ?, ?)').run(tipo, e.x, e.y, e.z);
+      for (const e of lista.filter((x) => !x.dim)) db.prepare('INSERT OR IGNORE INTO estaciones VALUES (?, ?, ?, ?)').run(tipo, e.x, e.y, e.z);
     }
     for (const [tipo, a] of Object.entries(memoria.avistamientos)) db.prepare('INSERT INTO avistamientos VALUES (?, ?, ?, ?, ?)').run(tipo, a.x, a.y, a.z, a.hora || 0);
     db.exec('COMMIT');
@@ -364,6 +369,8 @@ function textoRecuerdos() {
 function guardarLugar(nombre, pos) {
   const clave = normalizar(nombre);
   memoria.lugares[clave] = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) };
+  if (aventura.enPeligro()) memoria.lugares[clave].dim = aventura.dim(); // sin `dim` = mundo normal
+  guardarEstado('dimensiones', JSON.stringify(Object.fromEntries(Object.entries(memoria.lugares).filter(([, l]) => l.dim).map(([k, l]) => [k, l.dim]))));
   const { x, y, z } = memoria.lugares[clave];
   guardarMemoria();
   registrarAccion(`Guardó el lugar "${clave}" en (${x}, ${y}, ${z})`);
@@ -524,7 +531,7 @@ let informeOrden = null;
  * `parcial`: salió a medias, así que no vale el remate alegre que había preparado la IA.
  */
 function decir(texto, { recordar = false, resultado = false, parcial = false } = {}) {
-  const limpio = alma.moderarJerga(limpiarTexto(texto), acento);
+  const limpio = alma.moderarJerga(limpiarTexto(lengua.sinIngles(texto)), acento);
   if (!limpio) return;
   if (resultado && informeOrden) {
     informeOrden.push(limpio);
@@ -628,6 +635,7 @@ async function manejarMensaje(ws, msg) {
     const [, modo, intensidad] = msg.split(':');
     cambiarPersonalidad(modo, intensidad); // en vivo, sin reiniciar
   } else if (msg === 'SEGUIR' || msg === 'QUIETO') {
+    turnoOrden++;
     await cancelarTarea();
     ejecutarModo(msg);
     decir(frase(msg === 'SEGUIR' ? 'seguir' : 'quieto'));
@@ -690,6 +698,7 @@ function momentoDelDia() {
 
 function esHostil(entidad) {
   if (!entidad?.position || entidad === bot.entity || entidad.type === 'player') return false;
+  if (entidad.name === 'ender_dragon' || entidad.name === 'ghast') return false; // perseguirlos es caerse al vacío o a la lava
   if ((agresores.get(entidad.id) || 0) > Date.now()) return true;
   if (NEUTRALES.has(entidad.name)) return false;
   return bot.registry.entitiesByName[entidad.name]?.type === 'hostile' || ['phantom', 'slime', 'magma_cube'].includes(entidad.name);
@@ -1063,7 +1072,7 @@ async function llamarGroq(modelo, clave, sistema, contenido, { json = false, car
       // gpt-oss en modo JSON a veces reintenta por dentro y cobra el doble de tokens: con el prompt le basta.
       ...(json && !/gpt-oss/.test(modelo) ? { response_format: { type: 'json_object' } } : {})
     }),
-    signal: AbortSignal.timeout(8_000)
+    signal: AbortSignal.timeout(6_000)
   });
   anotarCuota(carril, res.headers);
   if (!res.ok) {
@@ -1119,7 +1128,7 @@ const PROVEEDORES = {
   ),
   ...Object.fromEntries(
     [['gemini', CONFIG.geminiKey], ['gemini_2', CONFIG.geminiKey2]].flatMap(([carril, clave]) => [
-      [carril, { activo: Boolean(clave), pausaHasta: 0, fallos: 0, llamar: (s, c, o) => llamarGoogle(clave, MODELO_GEMINI, null, 12_000, s, c, o) }],
+      [carril, { activo: Boolean(clave), pausaHasta: 0, fallos: 0, llamar: (s, c, o) => llamarGoogle(clave, MODELO_GEMINI, null, 4_000, s, c, o) }],
       [carril.replace('gemini', 'gemma'), { activo: Boolean(clave), pausaHasta: 0, fallos: 0,
         llamar: (s, c, o) => llamarGoogle(clave, MODELO_GEMMA, 'MINIMAL', 25_000, s, c, o) }]
     ])
@@ -1146,8 +1155,8 @@ const RUTAS = {
 let ultimoTikTok = 0;
 const directoActivo = () => Date.now() - ultimoTikTok < 15 * 60_000;
 /** Parece un encargo: "trae madera", "puedes sembrar esto"... Solo elige modelo: las dos rutas entienden lo mismo. */
-const PARECE_ORDEN = /\b(haz\w*|trae\w*|consigue\w*|pica\w*|mina|tala\w*|corta\w*|dame|pasame|busca\w*|guarda\w*|saca\w*|pon\w*|coloca\w*|siembra\w*|planta\w*|cosecha\w*|caza\w*|mata\w*|ataca\w*|craftea\w*|fabrica\w*|funde\w*|cocina\w*|recoge\w*|quita\w*|rompe\w*|equipa\w*|sube\w*|baja\w*|ve|ven|anda|vamos|sigue\w*|vuelve|regresa|duerme|come|abona\w*|monta\w*|agarra\w*|usa|deja|para|espera\w*|recuerda\w*|recupera\w*|puedes|podrias|necesito|quiero (?:que|un|una|mas)|falta\w*|\w{3,}(?:me|melo|mela|lo|los|las|te))\b/;
-const PIDE_CONSTRUIR = /\b(constru\w*|refugio|edific\w*|(?:arma|haz|hazme|hagamos|levanta)\w* (?:una |la |nuestra |un )?(?:casa|casita|torre|muro|pared|techo|base))\b/;
+const PARECE_ORDEN = /\b(haz\w*|trae\w*|consigue\w*|pica\w*|mina|tala\w*|corta\w*|dame|pasame|busca\w*|guarda\w*|saca\w*|pon\w*|coloca\w*|siembra\w*|planta\w*|cosecha\w*|caza\w*|mata\w*|ataca\w*|craftea\w*|fabrica\w*|funde\w*|cocina\w*|recoge\w*|quita\w*|rompe\w*|equipa\w*|sube\w*|baja\w*|ve|ven|anda|vamos|sigue\w*|vuelve|regresa|duerme|come|abona\w*|monta\w*|agarra\w*|usa|deja|para|espera\w*|recuerda\w*|recupera\w*|puedes|podrias|necesito|crea\w*|mejora\w*|mejores|mete\w*|revient\w*|revent(?:ar|emos)|regres\w*|vuelv\w*|dispar\w*|destru\w*|suba|entre|entres|entra\w*|entremos|cruza\w*|crucemos|vuela\w*|volemos|constru\w*|lleva\w*|quema\w*|derrite\w*|echa\w*|bota\w*|tira\w*|explora\w*|equipate\w*|ponte|cambia\w*|quiero (?:que|un|una|mas)|falta\w*|\w{3,}(?:me|melo|mela|lo|los|las|te))\b/;
+const PIDE_CONSTRUIR = /^(?!.*\bpuente)(?=.*).*\b(constru\w*|refugio|edific\w*|(?:arma|haz|hazme|hagamos|levanta)\w* (?:una |la |nuestra |un )?(?:casa|casita|torre|muro|pared|techo|base))\b/;
 const rutaPara = (texto) => (directoActivo() || PARECE_ORDEN.test(normalizar(texto)) ? 'accion' : 'charla');
 
 function pausaPorError(err, fallos) {
@@ -1232,6 +1241,36 @@ function planLocal(textoOriginal) {
   return null;
 }
 
+// Portales, Nether, End y élitros (aventura.js): se le prestan las habilidades de aquí.
+const aventura = crearAventura({
+  get bot() { return bot; },
+  Vec3, goals, dormir, g,
+  listo: () => botListo,
+  verificar: (t) => verificar(t),
+  decir: (...x) => decir(...x),
+  fresca: (x) => alma.fresca(x),
+  contar: (x) => contar(x),
+  picar: (...x) => picar(...x),
+  irHasta: (...x) => irHasta(...x),
+  cerca: (...x) => cerca(...x),
+  conLimite: (...x) => conLimite(...x),
+  recogerItems: (...x) => recogerItems(...x),
+  equiparArma: () => equiparArma(),
+  prepararNether: (t) => prepararNether(t),
+  movimientosEscalada: () => movimientosEscalada(),
+  indiceMeta: (...x) => indiceMeta(...x),
+  registrarAccion: (x) => registrarAccion(x),
+  guardarLugar: (...x) => guardarLugar(...x),
+  jugador: () => entidadJugador(),
+  alCambiarDimension: () => {
+    rastro = null;
+    ruta = [];
+    bot.pathfinder.setGoal(null);
+    movSeguir = crearMovimientos({ colocaBloques: aventura.enPeligro() });
+    movTrabajo = crearMovimientos({ colocaBloques: true });
+  }
+});
+
 // ============================================================================
 // 6. HABILIDADES FÍSICAS
 // ============================================================================
@@ -1244,6 +1283,10 @@ function verificar(t) {
 async function esperarCalma(t) {
   verificar(t);
   let sinEnemigos = 0;
+  while (subiendo && botListo) { // primero respirar
+    await dormir(200);
+    verificar(t);
+  }
   while (enCombate) {
     await dormir(300);
     verificar(t);
@@ -1274,7 +1317,7 @@ const soltarRuta = () => { if (botListo) bot.pathfinder.setGoal(null); };
 
 /** Construcciones del jugador que Luna nunca rompe para abrirse camino. */
 const REGEX_CONSTRUCCION =
-  /planks|door|glass|_bed$|chest|barrel|furnace|smoker|crafting_table|stairs|slab|fence|wool|carpet|bricks|shulker|sign|bookshelf|torch|lantern|anvil|farmland|spawner|concrete|_wall$|enchanting|brewing|hopper|rail|piston|lectern|composter/;
+  /planks|door|glass|_bed$|chest|barrel|furnace|smoker|crafting_table|stairs|slab|fence|wool|carpet|bricks|shulker|sign|bookshelf|torch|lantern|anvil|_bars$|farmland|spawner|concrete|_wall$|enchanting|brewing|hopper|rail|piston|lectern|composter/;
 
 // Se abren con la mano todas menos la de hierro. Las trampillas no cuentan.
 const esPuerta = (bloque) => Boolean(bloque) && /_door$/.test(bloque.name) && bloque.name !== 'iron_door';
@@ -1330,11 +1373,15 @@ function crearMovimientos({ colocaBloques, permitidos = [] }) {
   mov.canDig = true;
   mov.digCost = 4; // rodear antes que excavar, como haría una persona
   if (!colocaBloques) mov.scafoldingBlocks = [];
+  // Nadar por arriba, bien; bucear, solo si no hay otra manera.
+  mov.exclusionAreasStep.push((b) => (b.name === 'water' && b.position && hondura(b.position, 3) > 2 ? 20 : 0));
   for (const bloque of bot.registry.blocksArray) {
     if (REGEX_CONSTRUCCION.test(bloque.name)) mov.blocksCantBreak.add(bloque.id);
   }
   for (const id of permitidos) mov.blocksCantBreak.delete(id);
-  return mov;
+  // Los portales no son un atajo: buscando sitio para disparar pisó la salida del End. Cruzarlos es otra orden (cruzarPortal).
+  for (const id of idsDeBloques('end_portal', 'nether_portal', 'end_gateway')) mov.blocksToAvoid.add(id);
+  return aventura.prudencia(mov);
 }
 
 /** Camina hasta un objetivo; si un combate la interrumpe, retoma el camino después. */
@@ -1343,6 +1390,7 @@ async function irHasta(objetivo, t, { limiteMs = 90_000, intentos = 3, movimient
   for (;;) {
     await esperarCalma(t);
     try {
+      bot.pathfinder.thinkTimeout = Math.max(bot.pathfinder.thinkTimeout, 8_000);
       bot.pathfinder.setMovements(movimientos);
       await conLimite(bot.pathfinder.goto(objetivo), limiteMs, soltarRuta);
       verificar(t);
@@ -1365,6 +1413,8 @@ function movimientosEscalada() {
   const mov = crearMovimientos({ colocaBloques: true });
   mov.allow1by1towers = true;
   mov.digCost = 2;
+  // Una persona con toda la vida se tira de 8 o 10 bloques antes que quedarse atascada arriba. Se guarda 6 corazones.
+  if (!aventura.enPeligro()) mov.maxDropDown = Math.max(4, Math.min(11, Math.round(bot.health) - 12 + 3));
   return mov;
 }
 
@@ -1420,13 +1470,19 @@ async function instintoDesatasco() {
   }
   atasco.segundos++;
 
+  // Lo está siguiendo y no hay camino (un hoyo, un acantilado, una cueva): escala o excava enseguida, sin esperar 16 s.
+  const tras = !tarea && modo === 'SEGUIR' && entidadJugador();
+  if (tras && meta.entity === tras && tras.position.distanceTo(pos) > 5) {
+    if (atasco.segundos === 3) escalarHaciaJugador();
+  }
+
   if (atasco.segundos === 5) {
     // Paso 1: un salto hacia delante suele librarla de esquinas, vallas y bordes.
     console.log('[Atasco] Sin avanzar 5 s: salto.');
     bot.setControlState('jump', true);
     await dormir(500);
     if (botListo) bot.setControlState('jump', false);
-  } else if (atasco.segundos === 10) {
+  } else if (atasco.segundos === 10 && !escalandoHaciaTi) {
     // Paso 2: picar lo que tiene delante, si no es parte de una construcción.
     const bloques = bloqueDelante().filter((b) => movTrabajo.safeToBreak(b));
     console.log(`[Atasco] Sin avanzar 10 s: ${bloques.length ? `pico ${bloques.map((b) => b.name).join(', ')}` : 'recalculo la ruta'}.`);
@@ -1441,24 +1497,147 @@ async function instintoDesatasco() {
     if (botListo && bot.pathfinder.goal === meta) bot.pathfinder.setGoal(meta, meta instanceof goals.GoalFollow || meta instanceof GoalHuir);
   } else if (atasco.segundos === 16) {
     // Paso 3: rehacer la ruta permitiéndose escalar.
+    if (aventura.enPeligro()) return escalarHaciaJugador();
     console.log('[Atasco] Sin avanzar 16 s: intento escalar.');
     bot.pathfinder.setMovements(movimientosEscalada());
   }
 }
 
+// Último sitio donde supo del jugador. Más allá de unos 100 bloques el servidor ya no manda su posición, pero desde la
+// 1.21.6 la barra localizadora sí dice hacia dónde está: sin esto, si se quedaba atrás, se quedaba para siempre.
+let rastro = null; // { x, z, y?, hora }
+const dondeAnda = () => entidadJugador()?.position || (rastro && Date.now() - rastro.hora < 10 * 60_000 ? rastro : null);
+
+function seguirBarraLocalizadora({ operation, waypoint }) {
+  const id = bot.players?.[CONFIG.jugador]?.uuid;
+  if (!id || waypoint?.uuid !== id || operation === 'untrack' || !waypoint.data) return;
+  const d = waypoint.data;
+  const hora = Date.now();
+  if (waypoint.type === 'vec3i') rastro = { x: d.x, y: d.y, z: d.z, hora };
+  else if (waypoint.type === 'chunk') rastro = { x: d.chunkX * 16 + 8, z: d.chunkZ * 16 + 8, hora };
+  else if (waypoint.type === 'azimuth' && bot.entity) {
+    const yo = bot.entity.position; // muy lejos solo se sabe la dirección (en ángulo de Minecraft)
+    rastro = { x: yo.x - Math.sin(d) * 96, z: yo.z + Math.cos(d) * 96, hora };
+  }
+}
+
+/** Un tramo de hasta 40 bloques hacia el rastro: el pathfinder solo conoce los chunks cargados. */
+function metaHacia(sitio) {
+  const yo = bot.entity.position;
+  const dx = sitio.x - yo.x;
+  const dz = sitio.z - yo.z;
+  const lejos = Math.hypot(dx, dz);
+  const parte = Math.min(1, 40 / Math.max(lejos, 1));
+  return new goals.GoalNearXZ(yo.x + dx * parte, yo.z + dz * parte, lejos > 40 ? 6 : 3);
+}
+
+/** Va hacia el jugador hasta volver a verlo (como mucho, unos 600 bloques). */
+async function alcanzarJugador(t) {
+  for (let tramo = 0; tramo < 15 && !entidadJugador() && dondeAnda(); tramo++) {
+    const sitio = dondeAnda();
+    if (Math.hypot(sitio.x - bot.entity.position.x, sitio.z - bot.entity.position.z) < 5) break;
+    await irHasta(metaHacia(sitio), t, { limiteMs: 45_000, intentos: 2 });
+  }
+  return Boolean(entidadJugador());
+}
+
+let ultimoPortalSeguido = 0;
+let ultimoAlcanzar = 0;
+let llamadaHasta = 0; // la acaban de llamar: ir con él va antes que pelear por gusto
+let escalandoHaciaTi = false;
+
+/** Siguiéndolo no encuentra camino (está arriba, en un hoyo, al otro lado de un muro): se permite apilar bloques y excavar. */
+function escalarHaciaJugador() {
+  const jugador = entidadJugador();
+  if (aventura.estado.esquivando || escalandoHaciaTi || tarea || enCombate || modo !== 'SEGUIR' || !jugador || bot.pathfinder.goal?.entity !== jugador) return;
+  if (jugador.position.distanceTo(bot.entity.position) < 5) return;
+  if (aventura.enPeligro()) { // aquí un mal paso es la muerte: nada de atajos, un puente recto y agachada
+    if (Date.now() - ultimoAlcanzar < 12_000) return;
+    ultimoAlcanzar = Date.now();
+    ejecutarPlan([['ALCANZAR']]).catch((err) => console.error('[Plan]', err.message));
+    return;
+  }
+  console.log('[Ruta] No hay camino andando hasta el jugador: pruebo escalando.');
+  escalandoHaciaTi = true;
+  bot.pathfinder.thinkTimeout = 8_000;
+  bot.pathfinder.setMovements(movimientosEscalada());
+}
+
+// Siguiéndolo: cuándo se acercó por última vez. Si en 30 s no avanza, pide ayuda y descansa, en vez de insistir sin fin.
+const avance = { mejor: Infinity, hora: 0, meta: null };
+let atrapada = null; // { desde, jugador: dónde estaba él }
+let ultimaAyuda = 0;
+const olvidarAtasco = () => { atrapada = null; avance.mejor = Infinity; avance.hora = Date.now(); avance.meta = null; };
+
+/** true = se quedó atrapada y está esperando ayuda: que no siga buscando camino. */
+function esperandoAyuda(jugador) {
+  const lejos = jugador.position.distanceTo(bot.entity.position);
+  const ahora = Date.now();
+  if (atrapada) {
+    // Lo vuelve a intentar si él se mueve (quizá ahora sí hay paso) o al minuto, por si le abrieron camino.
+    if (jugador.position.distanceTo(atrapada.jugador) < 5 && ahora - atrapada.desde < 60_000 && lejos > 3.5) return true;
+    olvidarAtasco();
+    return false;
+  }
+  if (lejos < 5 || !avance.meta || avance.meta.distanceTo(jugador.position) > 3 || lejos < avance.mejor - 1 || ahora - avance.visto > 4_000) {
+    avance.mejor = lejos;
+    avance.hora = ahora;
+    avance.meta = jugador.position.clone();
+  }
+  avance.visto = ahora; // si estuvo peleando o con otra cosa, ese rato no cuenta
+  if (ahora - avance.hora < 30_000) return false;
+  atrapada = { desde: ahora, jugador: jugador.position.clone() };
+  bot.pathfinder.setGoal(null);
+  escalandoHaciaTi = false;
+  console.log(`[Atrapada] 30 s sin acercarme (a ${lejos.toFixed(0)} bloques): pido ayuda y descanso.`);
+  if (ahora - ultimaAyuda > 2 * 60_000) {
+    ultimaAyuda = ahora;
+    animo.sentir('miedo', 0.3, 'te quedaste atrapada');
+    decir(alma.fresca(['¡Ayúdame! Me quedé atrapada y no puedo salir.', 'No encuentro cómo salir de aquí. ¿Me ayudas?', 'Estoy atrapada. ¿Me abres paso, porfa?', '¿Vienes por mí? No puedo salir de aquí.'])
+      .replace('atrapada', g('atrapada', 'atrapado')), { recordar: true });
+  }
+  return true;
+}
+
 function seguirJugador() {
   const jugador = entidadJugador();
+  if (jugador) rastro = { x: jugador.position.x, y: jugador.position.y, z: jugador.position.z, hora: Date.now() };
   if (bot.vehicle) {
     // Montada no puede caminar. Si va sola y el jugador se aleja a pie, se baja para seguirlo.
     if (bot.pathfinder.goal) bot.pathfinder.setGoal(null);
     if (!viajeCompartido && jugador && !jugador.vehicle && jugador.position.distanceTo(bot.entity.position) > 8) bajarse();
     return;
   }
+  // Desapareció justo en un portal: cruzó. Lo sigue por ahí.
+  if (!jugador && rastro?.y !== undefined && Date.now() - rastro.hora < 60_000 && Date.now() - ultimoPortalSeguido > 40_000) {
+    const portal = aventura.buscarPortal(undefined, 48);
+    if (portal && Math.hypot(portal.x - rastro.x, portal.z - rastro.z) < 5 && Math.abs(portal.y - rastro.y) < 5) {
+      ultimoPortalSeguido = Date.now();
+      console.log('[Portal] El jugador cruzó un portal: voy detrás.');
+      decir(alma.fresca(['Espérame, cruzo contigo.', '¡No me dejes de este lado!', 'Voy detrás de ti por el portal.']));
+      ejecutarPlan([['CRUZAR_PORTAL']]).catch((err) => console.error('[Plan]', err.message));
+      return;
+    }
+  }
   if (!jugador) {
-    if (bot.pathfinder.goal) bot.pathfinder.setGoal(null);
+    const sitio = dondeAnda();
+    if (!sitio || Math.hypot(sitio.x - bot.entity.position.x, sitio.z - bot.entity.position.z) < 5) {
+      if (bot.pathfinder.goal) bot.pathfinder.setGoal(null);
+    } else if (!bot.pathfinder.goal || bot.pathfinder.goal.entity || bot.pathfinder.goal.isEnd(bot.entity.position.floored())) {
+      bot.pathfinder.setMovements(movSeguir);
+      bot.pathfinder.setGoal(metaHacia(sitio));
+    }
     return;
   }
+  if (esperandoAyuda(jugador)) return;
+  // Ya llegó después de escalar: vuelve a caminar normal (sin ir dejando bloques por el camino).
+  if (escalandoHaciaTi && jugador.position.distanceTo(bot.entity.position) < 4) {
+    escalandoHaciaTi = false;
+    bot.pathfinder.setMovements(movSeguir);
+  }
   if (bot.pathfinder.goal?.entity === jugador) return;
+  escalandoHaciaTi = false;
+  bot.pathfinder.thinkTimeout = 3_000; // persiguiendo a alguien que se mueve, mejor decidir rápido y corregir
   bot.pathfinder.setMovements(movSeguir);
   bot.pathfinder.setGoal(new goals.GoalFollow(jugador, 2), true);
 }
@@ -1499,6 +1678,12 @@ function bloquesPedidos(nombre, { parecidos = false } = {}) {
   if (['log', 'logs', 'wood', 'madera', 'tronco', 'troncos'].includes(n)) return Object.keys(blocksByName).filter((b) => REGEX_TRONCO.test(b));
   if (['stone', 'piedra', 'cobblestone'].includes(n)) return ['stone', 'cobblestone'];
   if (['dirt', 'tierra'].includes(n)) return ['dirt', 'grass_block'];
+  if (n === 'flower' || n === 'flor') return lengua.FLORES.filter((f) => blocksByName[f]);
+  if (n.startsWith('flower_')) return lengua.FLORES.filter((f) => blocksByName[f] && lengua.FLOR_A_TINTE[f] === n.slice(7));
+  const deColor = /^([a-z]+(?:_[a-z]+)?)_flower$/.exec(n); // la IA a veces lo dice al revés: "yellow_flower"
+  if (deColor && !blocksByName[n]) return bloquesPedidos(`flower_${deColor[1]}`);
+  if (n === 'tulip') return lengua.FLORES.filter((f) => blocksByName[f] && f.endsWith('_tulip'));
+  if (n === 'mushroom') return ['brown_mushroom', 'red_mushroom'];
   const mineral = ['coal', 'iron', 'gold', 'diamond', 'copper', 'redstone', 'lapis', 'emerald'].includes(n) ? `${n}_ore` : n;
   const exactos = [mineral, mineral.endsWith('_ore') ? `deepslate_${mineral}` : null].filter((b) => b && blocksByName[b]);
   // "bed" -> cualquier cama (red_bed...), "hay_bale"/"heno" -> hay_block.
@@ -1570,7 +1755,7 @@ function enEspanol(nombre) {
   if (/(^|_)bed$/.test(nombre)) return 'cama';
   if (/(^|_)(boat|raft)$/.test(nombre)) return 'barco';
   if (/_planks$/.test(nombre)) return 'tablones';
-  return nombre.replace(/_/g, ' ');
+  return lengua.nombreEs(nombre) || nombre.replace(/_/g, ' ');
 }
 
 /** "pico de madera" -> "un pico de madera"; "piedra" o "tablones" se quedan igual. */
@@ -1578,7 +1763,13 @@ function un(nombre) {
   const texto = enEspanol(nombre);
   if (/^(espada|hacha|pala|azada|mesa|cama|vagoneta|estantería|ballesta|brújula)(\s|$)/.test(texto)) return `una ${texto}`;
   if (/^(pico|cofre|horno|escudo|cubo|barco|arco|caballo|barril|yunque)(\s|$)/.test(texto)) return `un ${texto}`;
-  return texto;
+  return !NOMBRES_ES[nombre] && lengua.nombreEs(nombre) ? lengua.conArticulo(texto) : texto;
+}
+
+/** En general: "flores", "tintes rojos"; lo que no se cuenta ("piedra") se queda igual. Para "no veo ... por aquí". */
+function enGeneral(nombre) {
+  const texto = enEspanol(nombre);
+  return un(nombre) === texto ? texto : lengua.plural(texto);
 }
 
 /** Criatura con artículo: "zombie" -> "un zombi". */
@@ -1590,6 +1781,7 @@ function bicho(nombre) {
 /** "3 de piedra", "3 troncos", "1 tronco". */
 function cuantos(n, nombre) {
   const texto = enEspanol(nombre);
+  if (!NOMBRES_ES[nombre] && lengua.nombreEs(nombre) && un(nombre) !== texto) return n === 1 ? un(nombre) : `${n} ${lengua.plural(texto)}`;
   const [primera, ...resto] = texto.split(' ');
   if (!/s$/.test(primera)) return n === 1 && un(nombre) !== texto ? un(nombre) : `${n} de ${texto}`;
   if (n !== 1) return `${n} ${texto}`;
@@ -1600,6 +1792,20 @@ function puedeCosechar(bloque) {
   return !bloque.harvestTools || bot.inventory.items().some((i) => bloque.harvestTools[i.type]);
 }
 
+/** Cuánta agua tiene encima ese hueco (0 = no es agua). */
+function hondura(pos, tope = 4) {
+  let n = 0;
+  while (n < tope && bot.blockAt(pos.offset(0, n, 0))?.name === 'water') n++;
+  return n;
+}
+
+/** Bajo el agua o pegado a lava: por un trozo de hierro no vale la pena ahogarse ni quemarse. */
+const CARAS = [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
+const sitioPeligroso = (pos) => CARAS.some(([x, y, z]) => {
+  const lado = pos.offset(x, y, z);
+  return bot.blockAt(lado)?.name === 'lava' || hondura(lado) > 2;
+});
+
 /** Elige el bloque más bajo y accesible; en un árbol, siempre la base del tronco. */
 function elegirBloque(ids, descartados) {
   const yo = bot.entity.position;
@@ -1607,7 +1813,7 @@ function elegirBloque(ids, descartados) {
   for (const distancia of [32, 64]) {
     const candidatos = bot
       .findBlocks({ matching: ids, maxDistance: distancia, count: 120 })
-      .filter((p) => !descartados.has(p.toString()));
+      .filter((p) => !descartados.has(p.toString()) && !sitioPeligroso(p));
     if (candidatos.length === 0) continue;
     // Una copa flotante obliga a hacer torre: mejor otro árbol si lo hay a menos de 30 bloques más.
     const coste = (p) => {
@@ -1825,7 +2031,7 @@ async function picar(nombre, cantidad, t, { parecidos = false, sinExplorar = fal
       let bloque = siguienteBloque();
       if (!bloque && exploradoPicar < 2 && !sinExplorar) {
         exploradoPicar++;
-        decir(alma.fresca([`No veo ${enEspanol(nombre)} por aquí, voy a buscar más lejos.`, `Aquí no hay ${enEspanol(nombre)}. Camino un poco.`, `¿Dónde habrá ${enEspanol(nombre)}? Voy a explorar.`]));
+        decir(alma.fresca([`No veo ${enGeneral(nombre)} por aquí, voy a buscar más lejos.`, `Aquí no hay ${enGeneral(nombre)}. Camino un poco.`, `¿Dónde habrá ${enGeneral(nombre)}? Voy a explorar.`]));
         await explorar(t);
         bloque = siguienteBloque();
       }
@@ -1854,7 +2060,9 @@ async function picar(nombre, cantidad, t, { parecidos = false, sinExplorar = fal
           if (!(await prepararTorre(bloque, cima, t))) throw new Error('demasiado alto');
           andamios = [];
         }
-        await irHasta(new GoalAlcanzar(bloque.position, bot.world), t, {
+        // Una flor o una caña no tienen cuerpo: "verlas" con un rayo es imposible, basta con tenerlas a mano.
+        if (bloque.boundingBox === 'empty') await acercarseA(bloque.position, t, 12_000 + distancia * 1_200);
+        else await irHasta(new GoalAlcanzar(bloque.position, bot.world), t, {
           limiteMs: 12_000 + distancia * 1_200 + (alto ? 20_000 : 0),
           intentos: 1,
           movimientos: alto ? movTorre : movimientos
@@ -1959,6 +2167,8 @@ const FUENTES = {
   raw_iron: 'iron_ore', raw_gold: 'gold_ore', raw_copper: 'copper_ore', redstone: 'redstone_ore', lapis_lazuli: 'lapis_ore',
   sugar_cane: 'sugar_cane'
 };
+/** Qué bloque hay que picar para conseguir ese material (una flor, un cactus... se pican ellos mismos). */
+const fuenteDe = (nombre) => FUENTES[nombre] || (lengua.esNatural(nombre) && bot.registry.blocksByName[nombre] ? nombre : null);
 // Materiales que dan los animales. La lana se esquila si lleva tijeras (la oveja sigue viva).
 const COLORES_LANA = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
 const DE_ANIMALES = {
@@ -2111,7 +2321,7 @@ async function conseguirDeAnimal(material, n, t) {
 // Resultado del horno -> lo que hay que meter.
 const HORNO = {
   iron_ingot: 'raw_iron', gold_ingot: 'raw_gold', copper_ingot: 'raw_copper', glass: 'sand', stone: 'cobblestone', brick: 'clay_ball',
-  charcoal: 'log', cooked_beef: 'beef', cooked_porkchop: 'porkchop', cooked_chicken: 'chicken', cooked_mutton: 'mutton',
+  charcoal: 'log', green_dye: 'cactus', cooked_beef: 'beef', cooked_porkchop: 'porkchop', cooked_chicken: 'chicken', cooked_mutton: 'mutton',
   cooked_rabbit: 'rabbit', cooked_cod: 'cod', cooked_salmon: 'salmon', baked_potato: 'potato'
 };
 const ALIAS_ITEMS = {
@@ -2150,10 +2360,12 @@ function costeFabricar(nombre, n, profundidad) {
 function costeIngrediente(nombre, n, profundidad = 0) {
   if (/_planks$/.test(nombre)) return contar(nombre.replace('_planks', '_log')) * 4 >= n ? n : 10 + n;
   if (esIntermedio(nombre)) return 2 * n;
-  if (HORNO[nombre]) return FUENTES[HORNO[nombre]] ? 40 + 3 * n : Infinity;
+  if (HORNO[nombre]) return fuenteDe(HORNO[nombre]) ? 40 + 3 * n : Infinity;
   if (viene_de_animal(nombre)) return 30 + 4 * n;
   if (REGEX_TRONCO.test(nombre)) return 10 + n;
   if (FUENTES[nombre]) return 20 + n;
+  // Entre varias flores que dan el mismo tinte, la que tenga cerca.
+  if (fuenteDe(nombre)) return (bot.findBlock({ matching: idsDeBloques(nombre), maxDistance: 48 }) ? 8 : 60) + n;
   return costeFabricar(nombre, n, profundidad); // papel, lingotes en bloque, tintes...
 }
 
@@ -2163,7 +2375,7 @@ const DISTANCIA_ESTACION = 80;
 function recordarEstacion(tipo, pos) {
   const lista = memoria.estaciones[tipo];
   if (lista.some((p) => p.x === pos.x && p.y === pos.y && p.z === pos.z)) return;
-  lista.push({ x: pos.x, y: pos.y, z: pos.z });
+  lista.push({ x: pos.x, y: pos.y, z: pos.z, ...(aventura.enPeligro() ? { dim: aventura.dim() } : {}) });
   memoria.estaciones[tipo] = lista.slice(-12);
   guardarMemoria();
 }
@@ -2171,11 +2383,13 @@ function recordarEstacion(tipo, pos) {
 /** La más cercana que sigue existiendo, a menos de 80 bloques. Olvida las que ya no están. */
 function estacionConocida(tipo) {
   const yo = bot.entity.position;
+  const mismaDim = (p) => (p.dim || 'overworld') === aventura.dim();
   memoria.estaciones[tipo] = memoria.estaciones[tipo].filter((p) => {
+    if (!mismaDim(p)) return true; // está en otra dimensión: ni se mira ni se olvida
     const b = bot.blockAt(new Vec3(p.x, p.y, p.z));
     return !b || b.name === tipo; // sin cargar (lejos): se conserva; cargada y distinta: la rompieron
   });
-  const cercanas = memoria.estaciones[tipo]
+  const cercanas = memoria.estaciones[tipo].filter(mismaDim)
     .map((p) => new Vec3(p.x, p.y, p.z))
     .filter((p) => p.distanceTo(yo) <= DISTANCIA_ESTACION)
     .sort((a, b) => a.distanceTo(yo) - b.distanceTo(yo));
@@ -2224,8 +2438,8 @@ async function conseguirIngrediente(nombre, faltan, t, nivel) {
   if (REGEX_TRONCO.test(nombre)) return (await picar('log', faltan, t)) > 0;
   if (HORNO[nombre]) return fundir(nombre, faltan, t, nivel + 1);
   if (viene_de_animal(nombre)) return conseguirDeAnimal(nombre, faltan, t);
-  if (!FUENTES[nombre]) return fabricar(nombre, faltan, t, nivel + 1); // tiene su propia receta (papel...)
-  return (await picar(FUENTES[nombre], faltan, t)) > 0;
+  if (!fuenteDe(nombre)) return fabricar(nombre, faltan, t, nivel + 1); // tiene su propia receta (papel...)
+  return (await picar(fuenteDe(nombre), faltan, t)) > 0;
 }
 
 /** Abre un contenedor, ejecuta `fn` y lo cierra siempre. Comer con una ventana abierta la descoloca. */
@@ -2248,7 +2462,17 @@ async function conVentana(abrir, fn) {
  * Saca hasta `cantidad` objetos que cumplan `filtro`, mirando TODOS los cofres y barriles cercanos (del más cercano al
  * más lejano) hasta reunirlos. Con `pedido`, si un cofre no tiene el nombre exacto, acepta el más parecido.
  */
-async function sacarDelCofre(filtro, cantidad, t, pedido = '') {
+const cofresSinPaso = new Map(); // cofre al que no pudo llegar -> hasta cuándo no insiste
+// Lo que vio en cada cofre la última vez que lo abrió: posición -> { hora, cosas: { nombre: cantidad } }.
+const contenidoCofres = new Map();
+const enCofres = (nombre) => [...contenidoCofres.values()].filter((c) => Date.now() - c.hora < 3 * 60_000).reduce((n, c) => n + (c.cosas[nombre] || 0), 0);
+/** Se asoma a los cofres cercanos que no haya mirado hace poco. */
+async function mirarCofres(t) {
+  const cerca_ = bot.findBlocks({ matching: idsDeBloques('chest', 'trapped_chest', 'barrel'), maxDistance: 24, count: 8 });
+  const sinVer = cerca_.filter((p) => ![...contenidoCofres].some(([k, c]) => Date.now() - c.hora < 60_000 && (k === String(p) || c.pos.distanceTo(p) <= 1)));
+  if (sinVer.length) await sacarDelCofre(() => false, 1, t).catch(() => verificar(t));
+}
+async function sacarDelCofre(filtro, cantidad, t, pedido = '', orden = null) {
   if (cantidad <= 0) return 0;
   const yo = bot.entity.position;
   const cofres = bot.findBlocks({ matching: idsDeBloques('chest', 'trapped_chest', 'barrel'), maxDistance: 32, count: 30 })
@@ -2258,12 +2482,12 @@ async function sacarDelCofre(filtro, cantidad, t, pedido = '') {
   let filtroUsado = filtro;
   const vistos = new Set();
   for (const pos of cofres) {
-    if (sacados >= cantidad) break;
+    if (sacados >= cantidad || vistos.size >= 8) break;
     // Un cofre doble son dos bloques: se abre una sola vez.
     if ([...vistos].some((v) => v.distanceTo(pos) <= 1)) continue;
     vistos.add(pos);
     const cofre = bot.blockAt(pos);
-    if (!cofre) continue;
+    if (!cofre || (cofresSinPaso.get(String(pos)) || 0) > Date.now()) continue;
     try {
       await irHasta(cerca(pos, 2), t, { limiteMs: 25_000, intentos: 1 });
       const antes = llevo(filtroUsado);
@@ -2276,6 +2500,7 @@ async function sacarDelCofre(filtro, cantidad, t, pedido = '') {
             candidatos = ventana.containerItems().filter(filtroUsado);
           }
         }
+        if (orden) candidatos.sort(orden);
         let total = 0;
         for (const item of candidatos) {
           verificar(t);
@@ -2284,16 +2509,138 @@ async function sacarDelCofre(filtro, cantidad, t, pedido = '') {
           await ventana.withdraw(item.type, null, n);
           total += n;
         }
+        const cosas = {};
+        for (const i of ventana.containerItems()) cosas[i.name] = (cosas[i.name] || 0) + i.count;
+        contenidoCofres.set(String(pos), { pos, hora: Date.now(), cosas });
       });
       await dormir(400);
       sacados += llevo(filtroUsado) - antes;
     } catch (err) {
       verificar(t);
+      if (/destino|agotado|path|goal/i.test(err.message)) cofresSinPaso.set(String(pos), Date.now() + 3 * 60_000);
       console.log(`[Cofre] ${pos}: ${err.message}`);
     }
   }
   if (sacados > 0) registrarAccion(`Sacó ${sacados} objetos de los cofres`);
   return sacados;
+}
+
+const PIEZAS = { boots: 'feet', helmet: 'head', leggings: 'legs', chestplate: 'torso' }; // de la que menos protege a la que más
+const llevaOroPuesto = () => Object.values(PIEZAS).some((s) => /^golden_/.test(bot.inventory.slots[bot.getEquipmentDestSlot(s)]?.name || ''));
+
+/** En el Nether, una pieza de oro puesta y los piglins no atacan. Se cambia la que menos protege. */
+async function vestirOro() {
+  if (llevaOroPuesto()) return true;
+  for (const [pieza, sitio] of Object.entries(PIEZAS)) {
+    const oro = bot.inventory.items().find((i) => i.name === `golden_${pieza}`);
+    if (!oro) continue;
+    await bot.equip(oro, sitio);
+    console.log(`[Oro] Me puse ${oro.name} para que los piglins no me ataquen.`);
+    return true;
+  }
+  return false;
+}
+
+/** La mejor armadura que tenga; en el Nether no se quita el oro para ponerse otra cosa. */
+async function ponerArmadura() {
+  if (aventura.dim() === 'the_nether' && (await vestirOro())) {
+    for (const [pieza, sitio] of Object.entries(PIEZAS)) {
+      if (bot.inventory.slots[bot.getEquipmentDestSlot(sitio)]) continue;
+      const mejor = bot.inventory.items().filter((i) => i.name.endsWith(`_${pieza}`)).sort((a, c) => rangoMaterial(a.name) - rangoMaterial(c.name))[0];
+      if (mejor) await bot.equip(mejor, sitio);
+    }
+    return;
+  }
+  await bot.armorManager.equipAll();
+}
+
+/** Antes de cruzar al Nether: el oro, de la mochila o de un cofre cercano, y puesto. */
+async function prepararNether(t) {
+  if (await vestirOro()) return;
+  await sacarDelCofre((i) => /^golden_(boots|helmet|leggings|chestplate)$/.test(i.name), 1, t, '', (a, c) => (/boots/.test(c.name) ? 1 : 0) - (/boots/.test(a.name) ? 1 : 0));
+  if (!(await vestirOro())) decir(alma.fresca(['No tengo nada de oro puesto: si vemos piglins, van a venir por mí.', 'Voy sin oro. A los piglins no les va a gustar.']), { recordar: true });
+}
+
+/** Una sola armadura (la mejor pieza de cada tipo) y algo de comida, de los cofres cercanos. No toca nada más. */
+async function tomarEquipo(que, t) {
+  const tomado = [];
+  const rango = (n) => (/leather/.test(n) ? 99 : rangoMaterial(n));
+  if (que !== 'comida') {
+    const sitios = { helmet: 'head', chestplate: 'torso', leggings: 'legs', boots: 'feet' };
+    for (const [pieza, sitio] of Object.entries(sitios)) {
+      const puesta = bot.inventory.slots[bot.getEquipmentDestSlot(sitio)];
+      if (puesta || bot.inventory.items().some((i) => i.name.endsWith(`_${pieza}`))) continue; // ya tiene: no acapara otra
+      // Primero mira cuál es la mejor que hay; luego saca solo esa.
+      if (await sacarDelCofre((i) => i.name.endsWith(`_${pieza}`), 1, t, '', (a, c) => rango(a.name) - rango(c.name))) tomado.push(pieza);
+    }
+  }
+  if (que !== 'armadura') {
+    const falta = 16 - bot.inventory.items().filter(esComida).reduce((n, i) => n + i.count, 0);
+    const puntos = (i) => bot.registry.foodsByName[i.name].foodPoints;
+    if (falta > 0 && await sacarDelCofre((i) => esComida(i) && !/golden_apple/.test(i.name), falta, t, '', (a, c) => puntos(c) - puntos(a))) tomado.push('comida');
+  }
+  if (que === 'viaje') {
+    const lleva = (re) => bot.inventory.items().filter((i) => re.test(i.name)).reduce((n, i) => n + i.count, 0);
+    const mejor = (a, c) => rangoMaterial(a.name) - rangoMaterial(c.name);
+    const hasta = async (nombre, re, n) => { if (lleva(re) < n && await sacarDelCofre((i) => re.test(i.name), n - lleva(re), t, '', mejor)) tomado.push(nombre); };
+    await hasta('pico', /_pickaxe$/, 1);
+    await hasta('espada', /_sword$/, 1);
+    // Un solo arco (encantado, si hay) y flechas.
+    if (!lleva(/^bow$/) && await sacarDelCofre((i) => i.name === 'bow', 1, t, '', (x, y) => (y.enchants?.length || 0) - (x.enchants?.length || 0))) tomado.push('arco');
+    if (lleva(/^bow$/)) await hasta('flechas', /^(?:spectral_)?arrow$/, 128);
+    await hasta('oro', /^golden_(?:boots|helmet|leggings|chestplate)$/, 1);
+    await hasta('troncos', /_(?:log|stem)$/, 16);
+    await hasta('piedra', /^(?:cobblestone|stone|cobbled_deepslate|deepslate)$/, 64);
+    if (!escudoEnMano()) await hasta('escudo', /^shield$/, 1);
+    if (!lleva(/_(?:sword|axe)$/) && lleva(/_(?:log|stem)$/)) {
+      if (await fabricar(lleva(/^cobblestone$/) >= 2 ? 'stone_sword' : 'wooden_sword', 1, t)) tomado.push('espada hecha');
+    }
+    await equiparEscudo().catch(() => {});
+  }
+  await conLimite(ponerArmadura(), 6_000).catch((err) => console.log(`[Equipar] ${err.message}`));
+  console.log(`[Cofre] Tomé: ${tomado.join(', ') || 'nada'}.`);
+  const armadura = tomado.some((x) => x !== 'comida');
+  if (!tomado.length) decir(que === 'comida' ? 'No encontré comida en el cofre.' : 'En el cofre no encontré nada que me falte.');
+  else if (que === 'viaje') decir(alma.fresca(['Ya tengo lo necesario. Lo demás te lo dejo en el cofre.', 'Mochila lista para salir.']), { resultado: true });
+  else decir(armadura && tomado.includes('comida') ? alma.fresca(['Ya tengo armadura y comida. El resto te lo dejo.', 'Me puse una armadura y tomé algo de comer. Lo demás sigue ahí.']) : armadura ? 'Me puse la armadura. Lo demás sigue en el cofre.' : 'Tomé algo de comer.', { resultado: true });
+  return tomado.length > 0;
+}
+
+/** Toca una cama para reaparecer ahí. De día también vale: el juego guarda el punto aunque no deje dormir. */
+async function fijarCama(t) {
+  if (aventura.enPeligro()) {
+    decir('Aquí una cama explota. Eso, en el mundo normal.');
+    return false;
+  }
+  const camas = bot.findBlocks({ matching: bot.registry.blocksArray.filter(esCama).map((b) => b.id), maxDistance: 40, count: 10 })
+    .sort((a, b) => a.distanceTo(bot.entity.position) - b.distanceTo(bot.entity.position));
+  if (!camas.length) {
+    decir('No veo ninguna cama por aquí.');
+    return false;
+  }
+  for (const pos of camas.slice(0, 4)) {
+    try {
+      await irHasta(new GoalAlcanzar(pos, bot.world), t, { limiteMs: 40_000, intentos: 1 });
+      let fijada = false;
+      const escuchar = (mensaje) => { if (/set_spawn/.test(mensaje?.translate || '')) fijada = true; };
+      bot.on('message', escuchar);
+      try {
+        await bot.activateBlock(bot.blockAt(pos));
+        await dormir(1_000);
+      } finally {
+        bot.removeListener('message', escuchar);
+      }
+      console.log(`[Cama] ${pos}: ${fijada ? 'punto de reaparición fijado' : 'sin aviso del servidor (ya era la suya, o está ocupada)'}.`);
+      guardarLugar('cama', pos);
+      decir(fijada ? alma.fresca(['Listo, si me muero vuelvo a esta cama.', 'Esta cama es mi punto de regreso.']) : 'Toqué la cama. Creo que ya era mi punto de regreso.', { resultado: true });
+      return true;
+    } catch (err) {
+      verificar(t);
+      console.log(`[Cama] ${pos}: ${err.message}`);
+    }
+  }
+  decir('Veo la cama, pero no llego hasta ella.');
+  return false;
 }
 
 function obtenerHorno(t, nivel) {
@@ -2318,10 +2665,35 @@ async function obtenerInsumo(ingrediente, n, t) {
   const sirve = ingrediente === 'log' ? (i) => REGEX_TRONCO.test(i.name) : (i) => i.name === ingrediente;
   const total = () => bot.inventory.items().filter(sirve).reduce((s, i) => s + i.count, 0);
   if (total() < n) await sacarDelCofre(sirve, n - total(), t);
-  const fuente = ingrediente === 'log' ? 'log' : FUENTES[ingrediente];
+  const fuente = ingrediente === 'log' ? 'log' : fuenteDe(ingrediente);
   if (total() < n && fuente) await picar(fuente, n - total(), t);
   return bot.inventory.items().filter(sirve).sort((a, b) => contar(b.name) - contar(a.name))[0]?.name || null;
 }
+
+// Lo que dejó cocinándose porque la llamaron: vuelve a recogerlo cuando esté listo.
+let hornoPendiente = null; // { pos, producto, listo }
+
+async function sacarDelHorno(t) {
+  const { pos, producto } = hornoPendiente;
+  hornoPendiente = null;
+  await irHasta(cerca(pos, 2), t, { limiteMs: 60_000, intentos: 2 });
+  const horno = bot.blockAt(pos);
+  if (horno?.name !== 'furnace') return false;
+  const sacados = await conVentana(() => bot.openFurnace(horno), async (v) => {
+    const salida = v.outputItem();
+    if (salida?.name !== producto) return 0;
+    await v.takeOutput();
+    return salida.count;
+  });
+  if (sacados > 0) {
+    registrarAccion(`Sacó ${sacados} de ${enEspanol(producto)} del horno`);
+    decir(alma.fresca([`Saqué ${cuantos(sacados, producto)} del horno.`, `Ya estaba en su punto: ${cuantos(sacados, producto)}.`]), { recordar: true });
+  }
+  return sacados > 0;
+}
+
+/** Lo que lleva y se puede meter al horno: primero los minerales, luego la comida. */
+const crudoQueLleva = () => ['raw_iron', 'raw_gold', 'raw_copper', ...Object.values(ANIMALES_COMIDA), 'cod', 'salmon', 'potato'].find((n) => contar(n) > 0);
 
 /** Funde o cocina `unidades` de un producto del horno, de principio a fin. */
 async function fundir(producto, unidades, t, nivel = 0) {
@@ -2343,8 +2715,9 @@ async function fundir(producto, unidades, t, nivel = 0) {
   if (!horno) return false;
 
   const puesto = await conVentana(() => bot.openFurnace(horno), async (v) => {
-    // Si hay algo dentro es de otra persona: no se toca.
-    if (v.inputItem() || v.outputItem()) return false;
+    // Si hay otra cosa dentro es de otra persona: no se toca. Lo mismo que va a fundir ella, sí: se recoge o se suma.
+    if ((v.inputItem() && v.inputItem().name !== insumo) || (v.outputItem() && v.outputItem().name !== producto)) return false;
+    if (v.outputItem()) await v.takeOutput();
     const dentro = v.fuelItem();
     if (!dentro || dentro.name === combustible.nombre) {
       await v.putFuel(bot.registry.itemsByName[combustible.nombre].id, null, Math.min(combustible.cantidad, contar(combustible.nombre)));
@@ -2365,6 +2738,7 @@ async function fundir(producto, unidades, t, nivel = 0) {
     const fin = Date.now() + espera;
     while (Date.now() < fin) {
       await dormir(400);
+      if (t.cancelada && botListo) hornoPendiente = { pos: horno.position, producto, listo: fin };
       verificar(t);
     }
     espera = 12_000;
@@ -2378,14 +2752,16 @@ async function fundir(producto, unidades, t, nivel = 0) {
   }
   await dormir(250);
   if (hechos > 0) registrarAccion(`Sacó ${hechos} de ${enEspanol(producto)} del horno`);
-  return hechos >= unidades;
+  return hechos > 0 && hechos >= cantidad;
 }
 
 /** Tablones de cualquier madera: usa los troncos que haya y tala los que falten. */
 async function fabricarTablones(unidades, t, nivel) {
   const necesarios = Math.ceil(unidades / 4);
   const disponibles = tiposDeTronco().reduce((n, tipo) => n + contar(tipo), 0);
-  if (disponibles < necesarios) await picar('log', necesarios - disponibles, t);
+  let faltan = necesarios - disponibles;
+  if (faltan > 0) faltan -= await sacarDelCofre((i) => REGEX_TRONCO.test(i.name), faltan, t); // antes de salir a talar, el cofre
+  if (faltan > 0) await picar('log', faltan, t);
   let restantes = unidades;
   for (const tipo of tiposDeTronco()) {
     const hacer = Math.min(restantes, contar(tipo) * 4);
@@ -2415,11 +2791,59 @@ async function cerrarRejilla(nombre, meta) {
   await sincronizar();
 }
 
+const COSAS_DE_MADERA = ['door', 'fence', 'slab', 'stairs', 'trapdoor', 'sign', 'boat', 'button'];
+/** "un pico" -> el mejor que puede hacer ahora; "una puerta" -> de la madera que lleva o tiene cerca. */
+function concretar(nombre) {
+  if (['pickaxe', 'sword', 'axe', 'shovel', 'hoe'].includes(nombre)) {
+    if (contar('iron_ingot') >= 3) return `iron_${nombre}`;
+    return `${bot.inventory.items().some((i) => /_pickaxe$/.test(i.name)) ? 'stone' : 'wooden'}_${nombre}`;
+  }
+  if (['helmet', 'chestplate', 'leggings', 'boots'].includes(nombre)) return `${contar('iron_ingot') >= 4 ? 'iron' : 'leather'}_${nombre}`;
+  if (['carpet', 'candle', 'concrete'].includes(nombre)) return `white_${nombre}`;
+  if (!COSAS_DE_MADERA.includes(nombre)) return nombre;
+  const llevo = bot.inventory.items().filter((i) => REGEX_TRONCO.test(i.name) || /_planks$/.test(i.name)).sort((a, b) => b.count - a.count)[0]?.name;
+  const cercano = llevo || bot.findBlock({ matching: bot.registry.blocksArray.filter((b) => REGEX_TRONCO.test(b.name)).map((b) => b.id), maxDistance: 48 })?.name || 'oak_log';
+  const pieza = `${cercano.replace(/_(?:log|planks)$/, '')}_${nombre}`;
+  return bot.registry.itemsByName[pieza] ? pieza : `oak_${nombre}`;
+}
+
+/**
+ * Hace tintes. Con color: el que pidan, de la flor o el mineral más a mano. Sin color ("hazlo tinte"): con las flores
+ * que lleve y, si no lleva ninguna, con la más cercana. Devuelve cuántos y de qué color, o null.
+ */
+async function hacerTinte(color, unidades, t) {
+  if (color && bot.registry.itemsByName[`${color}_dye`]) return (await fabricar(`${color}_dye`, unidades || 1, t)) ? { n: unidades || 1, nombre: `${color}_dye` } : null;
+  const flores = () => [...new Set(bot.inventory.items().map((i) => i.name))].filter((n) => lengua.FLOR_A_TINTE[n] && n !== 'golden_dandelion');
+  // La que le acaban de tirar puede haber caído a unos pasos: mira en el suelo antes de ir a cortar otra.
+  if (flores().length === 0 && Object.values(bot.entities).some((e) => e.name === 'item' && lengua.FLOR_A_TINTE[e.getDroppedItem?.()?.name] && e.position.distanceTo(bot.entity.position) < 12)) await recogerItems(t, 12);
+  if (flores().length === 0 && (await picar('flower', unidades || 1, t)) === 0) {
+    decir('No encontré ninguna flor para el tinte.');
+    return null;
+  }
+  let hechos = 0;
+  let nombre = '';
+  for (const flor of flores()) {
+    const usar = Math.min(contar(flor), unidades ? unidades - hechos : 64);
+    if (usar <= 0) break;
+    const tinte = `${lengua.FLOR_A_TINTE[flor]}_dye`;
+    const antes = contar(tinte);
+    const doble = ['sunflower', 'lilac', 'rose_bush', 'peony'].includes(flor); // las flores altas dan dos
+    // De una en una: pidiendo varias a la vez, la segunda flor se quedaba en la rejilla y salía a buscar más.
+    for (let i = 0; i < usar && contar(flor) > 0; i++) await fabricar(tinte, doble ? 2 : 1, t);
+    const nuevos = contar(tinte) - antes;
+    if (nuevos > 0) nombre = nombre && nombre !== tinte ? 'dye' : tinte;
+    hechos += Math.max(0, nuevos);
+  }
+  return hechos > 0 ? { n: hechos, nombre } : null;
+}
+
 /** Fabrica `unidades` de un ítem resolviendo sola los ingredientes y la mesa. */
 async function fabricar(pedido, unidades, t, nivel = 0) {
   if (nivel > 6) return false;
   let nombre = normalizar(pedido).replace('minecraft:', '');
-  nombre = ALIAS_ITEMS[nombre] || nombre;
+  nombre = concretar(ALIAS_ITEMS[nombre] || nombre);
+  if (nombre === 'dye') return Boolean(await hacerTinte('', unidades, t));
+  if (/^raw_/.test(nombre) && fuenteDe(nombre)) return (await picar(fuenteDe(nombre), unidades, t)) > 0;
   if (nombre === 'planks' || (/_planks$/.test(nombre) && contar(nombre.replace('_planks', '_log')) * 4 < unidades)) {
     return fabricarTablones(unidades, t, nivel);
   }
@@ -2475,7 +2899,9 @@ async function fabricar(pedido, unidades, t, nivel = 0) {
       continue;
     }
 
-    // Faltan materiales: se elige la receta más fácil de completar.
+    // Faltan materiales: primero lo que haya en los cofres (antes salía a picar diamantes teniéndolos guardados al lado).
+    if (intento === 0) await mirarCofres(t);
+    // Se elige la receta más fácil de completar.
     let mejor = null;
     for (const receta of recetas) {
       const veces = Math.ceil(unidades / receta.result.count);
@@ -2486,7 +2912,7 @@ async function fabricar(pedido, unidades, t, nivel = 0) {
           return { nombre: ingrediente, faltan: -d.count * veces - contar(ingrediente) };
         })
         .filter((f) => f.faltan > 0)
-        .map((f) => ({ ...f, coste: costeIngrediente(f.nombre, f.faltan) }));
+        .map((f) => ({ ...f, coste: enCofres(f.nombre) >= f.faltan ? 0.5 : costeIngrediente(f.nombre, f.faltan) }));
       const coste = faltantes.reduce((s, f) => s + f.coste, 0);
       if (faltantes.length > 0 && (!mejor || coste < mejor.coste)) mejor = { faltantes, coste };
     }
@@ -2497,6 +2923,7 @@ async function fabricar(pedido, unidades, t, nivel = 0) {
     }
     // Lo más caro primero: así la madera reunida alcanza para todo lo demás.
     const siguiente = mejor.faltantes.sort((a, b) => b.coste - a.coste)[0];
+    if (enCofres(siguiente.nombre) > 0 && (await sacarDelCofre((i) => i.name === siguiente.nombre, siguiente.faltan, t)) > 0) continue;
     if (!(await conseguirIngrediente(siguiente.nombre, siguiente.faltan, t, nivel))) return false;
   }
   return false;
@@ -2505,17 +2932,16 @@ async function fabricar(pedido, unidades, t, nivel = 0) {
 async function irALugar(nombre, t) {
   const clave = normalizar(nombre);
   if (['jugador', 'player', normalizar(CONFIG.jugador)].includes(clave)) {
-    const jugador = entidadJugador();
-    if (!jugador) {
-      decir('No te veo por aquí, acércate un poquito.');
-      return false;
-    }
-    await irHasta(cerca(jugador.position, 2), t);
-    return true;
+    return ejecutarAccion(['SEGUIR'], t); // "ven": va y se queda con él aunque siga caminando
   }
   const destino = memoria.lugares[clave];
   if (!destino) {
     decir(`Todavía no sé dónde queda ${nombre}. Llévame y dime que lo recuerde.`);
+    return false;
+  }
+  if ((destino.dim || 'overworld') !== aventura.dim()) {
+    const otra = { the_nether: 'en el Nether', the_end: 'en el End' }[destino.dim] || 'en el mundo normal';
+    decir(`${lengua.conArticulo(clave).replace(/^una? /, (x) => (x === 'una ' ? 'La ' : 'El '))} está ${otra}. Primero hay que cruzar un portal.`);
     return false;
   }
   // Viajes largos por tramos: el pathfinder solo conoce los chunks cargados.
@@ -2591,15 +3017,25 @@ function filtroEntrega(buscado) {
   if (!buscado || buscado === 'todo' || buscado === 'all') return () => true;
   if (buscado === 'log') return (i) => REGEX_TRONCO.test(i.name);
   if (buscado === 'planks') return (i) => /_planks$/.test(i.name);
+  if (['dye', 'wool', 'bed'].includes(buscado)) return (i) => i.name.endsWith(`_${buscado}`);
+  if (/^(flower|flower_\w+|tulip|mushroom)$/.test(buscado)) return (i) => bloquesPedidos(buscado).includes(i.name);
   if (buscado === 'stone') return (i) => i.name === 'stone' || i.name === 'cobblestone';
   if (/_ore$/.test(buscado)) {
     const mineral = buscado.replace('_ore', '');
-    return (i) => [buscado, mineral, `raw_${mineral}`].includes(i.name);
+    return (i) => [buscado, mineral, `raw_${mineral}`, `${mineral}_ingot`].includes(i.name);
   }
   return (i) => i.name === buscado;
 }
 
+/** Cuántos lleva de lo que le piden, aunque sea por aproximación ("bed" = cualquier cama). */
+function cuantosLleva(pedido) {
+  const items = bot.inventory.items();
+  return items.filter(filtroEntrega(pedido)).reduce((n, i) => n + i.count, 0) ||
+    nombreParecido(pedido, [...new Set(items.map((i) => i.name))]).reduce((n, x) => n + contar(x), 0);
+}
+
 async function darAlJugador(nombre, cantidad, t) {
+  if (!entidadJugador() && dondeAnda()) await alcanzarJugador(t);
   const jugador = entidadJugador();
   if (!jugador) {
     decir('No te veo. Acércate y te lo doy.');
@@ -2635,7 +3071,9 @@ async function darAlJugador(nombre, cantidad, t) {
       }
     }
   }
-  await bot.lookAt((entidadJugador() || jugador).position.offset(0, 1.2, 0), true);
+  // Apunta a los pies: tirando a la cara, las cosas pasaban de largo y caían dos bloques más allá.
+  await bot.lookAt((entidadJugador() || jugador).position.offset(0, 0.1, 0), true);
+  await dormir(150); // que el servidor ya sepa hacia dónde mira
   let restantes = cantidad || Infinity;
   for (const item of bot.inventory.items().filter(coincide)) {
     verificar(t);
@@ -2677,6 +3115,16 @@ function destinoEquipo(nombre) {
 async function equiparPedido(pedido, t, { callada = false } = {}) {
   await esperarCalma(t);
   const limpio = normalizar(pedido || '').replace('minecraft:', '').trim().replace(/\s+/g, '_');
+  if (limpio === 'mejor') { // "equípate": la mejor armadura, el escudo y el arma
+    await dormir(800); // lo que le acaba de lanzar tarda un momento en llegar a la mochila
+    verificar(t);
+    await conLimite(ponerArmadura(), 6_000).catch((err) => console.log(`[Equipar] ${err.message}`));
+    await equiparEscudo().catch(() => {});
+    await equiparArma().catch(() => {});
+    const puesto = ['head', 'torso', 'legs', 'feet'].map((d) => bot.inventory.slots[bot.getEquipmentDestSlot(d)]).filter(Boolean);
+    decir(puesto.length || tieneArma() ? alma.fresca(['Ya me puse lo mejor que tengo.', 'Lista, bien equipada.'.replace('Lista, bien equipada', g('Lista, bien equipada', 'Listo, bien equipado')), 'Puesto todo.']) : 'No llevo nada para ponerme.');
+    return true;
+  }
   const tipo = HERRAMIENTA_ES[limpio] || limpio;
   if (!tipo) return false;
   const coincide = (nombre) => nombre === tipo || nombre.endsWith(`_${tipo}`);
@@ -2728,10 +3176,10 @@ const TIERRA_ARABLE = ['dirt', 'grass_block', 'dirt_path'];
 const ESTORBA_ENCIMA = /^(short_grass|grass|fern|dandelion|poppy|.*_tulip|oxeye_daisy|azure_bluet|cornflower|allium)$/;
 
 /** Se acerca a un bloque hasta tenerlo a mano (4 bloques). Vale para bloques sin cuerpo, como brotes y cultivos. */
-async function acercarseA(pos, t) {
+async function acercarseA(pos, t, limiteMs = 15_000) {
   const ojos = bot.entity.position.offset(0, 1.62, 0);
   if (ojos.distanceTo(pos.offset(0.5, 0.5, 0.5)) <= 4) return;
-  await irHasta(cerca(pos, 2), t, { limiteMs: 15_000, intentos: 1 });
+  await irHasta(cerca(pos, 2), t, { limiteMs, intentos: 1 });
 }
 
 /** Qué semilla usar: la pedida (en español o inglés) o, si no dice, la que más lleve. */
@@ -2912,87 +3360,55 @@ function charlaCorta(textoOriginal) {
   return frase(tipo);
 }
 
-// ------------------------------------------------------- Órdenes rápidas sin IA
-// Las órdenes cortas y claras se entienden sin preguntar a la IA (0 peticiones): el plan gratis da 100 al día por modelo.
-const MATERIAL_ES = { tierra: 'dirt', piedra: 'stone', piedras: 'stone', madera: 'log', tronco: 'log', troncos: 'log', arena: 'sand',
-  grava: 'gravel', carbon: 'coal_ore', hierro: 'iron_ore', cobre: 'copper_ore', oro: 'gold_ore', diamante: 'diamond_ore',
-  diamantes: 'diamond_ore', heno: 'hay_block' };
-const ENTREGA_ES = { tierra: 'dirt', piedra: 'stone', piedras: 'stone', madera: 'log', troncos: 'log', tablones: 'planks', carbon: 'coal',
-  arena: 'sand', heno: 'hay_block', trigo: 'wheat', semillas: 'wheat_seeds', chuletas: 'porkchop', chuleta: 'porkchop', carne: 'beef',
-  todo: '', 'tus cosas': '' };
-const NUMEROS = { dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, doce: 12, quince: 15, veinte: 20 };
-const RELLENO_ORDEN = /^(?:(?:oye|oe|ya|porfa|por favor|ahora|bueno|ok|dale|a ver|luna|mano|causa)\s+)+/;
-const COLA_ORDEN = /(?:\s+(?:pe|pues|porfa|por favor|causa|mano|ya|ahora|rapido|al toque))+$/;
+// ------------------------------------------------------- Lo que entiende sin IA (entender.js)
+// Las órdenes claras se cumplen al instante y sin gastar peticiones: el plan gratis da 100 al día por modelo.
+let ultimoObjeto = null; // de qué se hablaba: "pásamela", "conviértela en tinte"
+const contextoLengua = () => ({ nombres: [NOMBRE, CONFIG.nombreBot], lugares: Object.keys(memoria.lugares), ultimoObjeto,
+  dim: botListo ? aventura.dim() : '', portal: botListo && Boolean(aventura.buscarPortal(undefined, 24)) });
 
-function ordenRapida(textoOriginal) {
-  if (/\?/.test(textoOriginal)) return null; // las preguntas van a la IA
-  const nombres = [NOMBRE, CONFIG.nombreBot].map((n) => normalizar(n || '')).filter(Boolean);
-  let t = normalizar(textoOriginal).replace(/[¡!.,;:]/g, ' ').replace(/\s+/g, ' ').trim();
-  for (const n of nombres) t = t.replace(new RegExp(`^${n}\\s+|\\s+${n}$`, 'g'), '');
-  t = t.replace(RELLENO_ORDEN, '').replace(COLA_ORDEN, '').replace(/\b(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|doce|quince|veinte)\b/g, (n) => NUMEROS[n]).trim();
-  if (!t || t.split(' ').length > 7) return null; // frases largas o con matices: mejor la IA
-  const num = (texto, porDefecto) => /\b(\d{1,2})\b/.exec(texto)?.[1] || porDefecto;
-  let m;
-  if (/\b(no|nunca|ni)\b/.test(t)) return null; // "no duermas", "no me sigas": mejor que lo entienda la IA
-  if (/^(sigueme|ven|vente|vamos|vamonos|ven aca|ven aqui|acompaname|sigueme nomas|exploremos|a explorar|a la aventura)$/.test(t) ||
-      /^(vamos|vamonos|ven|acompaname) (a explorar|de aventura|a pasear|de viaje|a caminar|a dar una vuelta|por ahi|juntos|conmigo)$/.test(t)) {
-    return [['SEGUIR']];
+const RUMBOS = ['sur', 'suroeste', 'oeste', 'noroeste', 'norte', 'noreste', 'este', 'sureste'];
+const rumbo = (dx, dz) => RUMBOS[Math.round((((Math.atan2(-dx, dz) * 180) / Math.PI + 360) % 360) / 45) % 8];
+
+/** Preguntas que se contestan mirando alrededor o la mochila: datos exactos y sin IA. null = que conteste la IA. */
+function responderPregunta({ tipo, dato }) {
+  if (!botListo) return null;
+  const yo = bot.entity.position;
+  if (tipo === 'presente') return alma.fresca(['Aquí estoy.', 'Te escucho.', 'Sí, dime.', 'Sigo aquí.']);
+  if (tipo === 'donde') {
+    const el = dondeAnda();
+    if (!el) return `Estoy en ${{ the_end: 'el End', the_nether: 'el Nether' }[aventura.dim()] || 'el mundo normal'}, cerca de ${Math.round(yo.x)}, ${Math.round(yo.z)}. No te veo.`;
+    const lejos = Math.round(Math.hypot(yo.x - el.x, yo.z - el.z));
+    const alto = el.y === undefined ? 0 : Math.round(yo.y - el.y);
+    if (lejos < 6 && Math.abs(alto) < 5) return alma.fresca(['Aquí, a tu lado.', 'Pegada a ti.'.replace('Pegada', g('Pegada', 'Pegado')), 'Date la vuelta, estoy aquí.']);
+    return `Estoy a ${Math.max(lejos, 1)} bloques de ti, hacia el ${rumbo(yo.x - el.x, yo.z - el.z)}${Math.abs(alto) >= 5 ? `, ${alto > 0 ? 'más arriba' : 'más abajo'}` : ''}.${modo === 'SEGUIR' ? ' Voy para allá.' : ''}`;
   }
-  // Dormir, en cualquier forma: "duerme", "a dormir", "vamos a dormir", "ya es de noche duerme", "acuéstate"...
-  if (/\b(duerm\w*|dormir|acuestate|a la cama|a mimir)\b/.test(t) && !/\b(cama|camas)\b.*\b(haz|hazme|craftea|fabrica|pon|coloca)\b/.test(t)) {
-    return [['DORMIR']];
+  if (tipo === 'inventario') {
+    const totales = {};
+    for (const i of bot.inventory.items()) totales[i.name] = (totales[i.name] || 0) + i.count;
+    const cosas = Object.entries(totales).sort((a, b) => b[1] - a[1]).map(([n, k]) => cuantos(k, n));
+    if (cosas.length === 0) return 'Nada, tengo la mochila vacía.';
+    return `Llevo ${cosas.slice(0, 6).join(', ')}${cosas.length > 6 ? ` y ${cosas.length === 7 ? cosas[6] : `${cosas.length - 6} cosas más`}` : ''}.`;
   }
-  if (/^(come|come algo|comete algo|alimentate|busca comida|consigue comida|trae comida|busca algo de comer|consigue algo de comer)$/.test(t)) {
-    return [['COMIDA']];
+  if (tipo === 'tienes') {
+    const n = cuantosLleva(dato);
+    return n > 0 ? `Sí, llevo ${cuantos(n, dato)}.` : `No llevo ${enGeneral(dato)}.`;
   }
-  if ((m = /^(?:ve|vete|anda|regresa|vuelve|vamos|volvamos|regresemos|vamonos) (?:a |al |a la |para la |para el |pa la )?(\w+)$/.exec(t)) &&
-      (m[1] in (memoria.lugares || {}) || ['casa', 'base'].includes(m[1]))) {
-    return [['IR_A', m[1]]];
+  if (tipo === 'cristales') {
+    if (aventura.dim() !== 'the_end') return null;
+    const rotos = aventura.estado.cristalesRotos;
+    return `${rotos ? `Llevo ${rotos}` : 'Todavía ninguno'}. ${aventura.cristales().length ? `Quedan ${aventura.cristales().length}.` : 'No veo más.'}`;
   }
-  if ((m = /^(?:esta es (?:nuestra|mi|la|tu) |este es (?:nuestro|mi|el|tu) |recuerda (?:esta|este|la|el) |guarda este lugar como (?:la |el )?)(\w+)$/.exec(t))) {
-    return [['GUARDAR_LUGAR', m[1]]];
+  if (tipo === 'vida') return `Tengo ${Math.round(bot.health / 2)} corazones de 10${bot.food < 14 ? ' y bastante hambre' : ''}.`;
+  if (tipo === 'haciendo') return encargoActual ? null : modo === 'SEGUIR' ? 'Yendo contigo.' : 'Esperando a que me digas algo.';
+  if (tipo === 'hora') {
+    const h = bot.time.timeOfDay;
+    const falta = Math.round((h < 12_541 ? 12_541 - h : (24_000 - h) % 24_000) / 1200);
+    return h < 12_541 ? `Es de día. Quedan unos ${Math.max(falta, 1)} minutos de luz.` : `Es de noche. Faltan unos ${Math.max(falta, 1)} minutos para que amanezca.`;
   }
-  if (/^(recupera|ve por|anda por|trae) (mis|tus|las|nuestras) cosas$/.test(t)) return [['RECUPERAR']];
-  if (/^(planta|siembra) (un |unos |)arbol(es|itos?)?$/.test(t)) return [['PLANTAR_ARBOL']];
-  if (/^(abona(lo|la|los|las)?|echale polvo de hueso|usa (el )?polvo de hueso|ponle polvo de hueso)$/.test(t)) return [['ABONAR']];
-  if ((m = /^(?:tala|corta) (\d{1,2}) arbol(?:es)?$/.exec(t))) return [['TALAR_ARBOL', m[1]]];
-  // Crafteos comunes: "hazme un pico de piedra", "craftea una mesa", "haz 4 antorchas".
-  if ((m = /^(?:haz|hazme|craftea|crafteame|fabrica|fabricame|crea|creame)(?: me)? (?:un |una |unos |unas |(\d{1,2}) )?(.+)$/.exec(t))) {
-    const cosa = m[2].replace(/ de (crafteo|trabajo|crafting)$/, '');
-    const herramienta = /^(pico|espada|hacha|pala|azada) de (madera|piedra|hierro|oro|diamante)$/.exec(cosa);
-    const MATERIAL = { madera: 'wooden', piedra: 'stone', hierro: 'iron', oro: 'golden', diamante: 'diamond' };
-    const HERRAMIENTA = { pico: 'pickaxe', espada: 'sword', hacha: 'axe', pala: 'shovel', azada: 'hoe' };
-    const nombre = herramienta ? `${MATERIAL[herramienta[2]]}_${HERRAMIENTA[herramienta[1]]}` : ALIAS_ITEMS[cosa];
-    const n = m[1] || '1';
-    // "hazME un pico" es para él: se lo da. "haz una mesa" se queda en su mochila.
-    const paraEl = /^(hazme|crafteame|fabricame|creame)\b|^\w+ me\b/.test(t);
-    if (nombre) return paraEl ? [['CRAFTEAR', nombre, n], ['DAR', nombre, n]] : [['CRAFTEAR', nombre, n]];
-  }
-  if ((m = /^(?:trae|traeme|consigue|consigueme|junta|juntame|busca|buscame) (?:un poco de |algo de )?(madera|troncos|piedra|piedras|tierra|arena|carbon)$/.exec(t))) {
-    return [['PICAR', MATERIAL_ES[m[1]] || ENTREGA_ES[m[1]], '5']];
-  }
-  if (/^(quedate( aqui| ahi| quiet[oa])?|quiet[oa]|esperame( aqui)?|espera( aqui)?|detente|para|alto)$/.test(t)) return [['QUIETO']];
-  if (/^(duerme|a dormir|vamos a dormir|acuestate|anda a dormir)$/.test(t)) return [['DORMIR']];
-  if (/^(bajate|baja|bajate del (barco|bote|caballo|vagoneta))$/.test(t)) return [['BAJAR']];
-  if ((m = /^(?:subete|sube)(?: al| a la| a un| a una)? (barco|bote|balsa|vagoneta|caballo)$/.exec(t))) return [['MONTAR', m[1]]];
-  if (/^cosecha(lo|la)?( todo| el trigo| las zanahorias| las papas| la cosecha)?$/.test(t)) return [['COSECHAR']];
-  if (/^guarda (todo|las cosas|tus cosas)( en el cofre)?$/.test(t)) return [['GUARDAR_COFRE']];
-  if (/^(tala|corta) (un |el |ese |este |una )?arbol(es)?$/.test(t)) return [['TALAR_ARBOL', '1']];
-  if ((m = /^(?:siembra|planta) (trigo|semillas|zanahorias?|papas?|patatas?|remolachas?)$/.exec(t))) return [['SEMBRAR', m[1]]];
-  if ((m = /^(?:pica|picame|mina|minar|consigue|consigueme|saca|sacame|trae|traeme|junta|juntame)(?: me)? (\d{1,2}) (?:de |bloques de )?(\w+)$/.exec(t)) && MATERIAL_ES[m[2]]) {
-    // "tráeme 4 troncos" es para él; "pica 4 de piedra" se queda en su mochila.
-    const pedido = [['PICAR', MATERIAL_ES[m[2]], m[1]]];
-    return /^(trae|traeme|consigueme|picame|sacame|juntame)\b/.test(t) && ENTREGA_ES[m[2]] ? [...pedido, ['DAR', ENTREGA_ES[m[2]], m[1]]] : pedido;
-  }
-  if ((m = /^(?:caza|mata|pega(?:le)?|ataca)(?: a)?(?: un| una| el| la| ese| esa| los| las| este| esta)?(?: (\d{1,2}))? (\w+)$/.exec(t))) {
-    const tipo = ENTIDAD_ES[m[2]];
-    if (tipo && !NO_SE_ATACA.has(tipo)) return [['CAZAR', tipo, m[1] || '1']];
-  }
-  if ((m = /^(?:equipate|ponte|agarra|saca)(?: la| el| tu)? (espada|pico|hacha|pala|azada|escudo|arco)(?: en la mano)?$/.exec(t))) {
-    return [['EQUIPAR', m[1]]];
-  }
-  if ((m = /^(?:dame|pasame|damelo|damela)(?: la| el| las| los| tu| tus)? ?(.*)$/.exec(t)) && m[1] in ENTREGA_ES) {
-    return [ENTREGA_ES[m[1]] ? ['DAR', ENTREGA_ES[m[1]]] : ['DAR']];
+  if (tipo === 'lugar' && memoria.lugares[dato]) {
+    const l = memoria.lugares[dato];
+    const desde = dondeAnda() || yo;
+    return `A ${Math.round(Math.hypot(l.x - desde.x, l.z - desde.z))} bloques de ti, hacia el ${rumbo(l.x - desde.x, l.z - desde.z)}.`;
   }
   return null;
 }
@@ -3325,7 +3741,7 @@ async function ejecutarAccion([tipo, arg1, arg2], t) {
   }
   switch (tipo) {
     case 'PICAR': {
-      const bloque = arg1 || 'log';
+      const bloque = FUENTES[arg1] || arg1 || 'log';
       // "todas las pacas": todas las que haya cerca (sin irse a explorar a por más).
       const todo = /^(todo|todos|todas|all|max)$/i.test(String(arg2 || '').trim());
       const pedidos = todo ? MAX_POR_ORDEN : leerCantidad(arg2, 3);
@@ -3336,7 +3752,7 @@ async function ejecutarAccion([tipo, arg1, arg2], t) {
         await irHasta(new GoalAlcanzar(suCama, bot.world), t, { limiteMs: 30_000, intentos: 1 }).catch(() => verificar(t));
       }
       const logrados = await picar(bloque, pedidos, t, { parecidos: true, sinExplorar: todo });
-      if (logrados === 0) decir(alma.fresca([`No encontré ${enEspanol(bloque)} por aquí.`, `Busqué ${enEspanol(bloque)} y nada.`, `De ${enEspanol(bloque)}, ni rastro.`]));
+      if (logrados === 0) decir(alma.fresca([`No encontré ${enGeneral(bloque)} por aquí.`, `Busqué ${enGeneral(bloque)} y nada.`, `De ${enGeneral(bloque)}, ni rastro.`]));
       else if (todo) decir(`Recogí todo lo que había cerca, ${logrados} en total.`, { resultado: true });
       else if (logrados < pedidos) decir(`Querías ${pedidos}, pero solo encontré ${cuantos(logrados, bloque)}.`, { resultado: true, parcial: true });
       else decir(alma.fresca([`Tengo ${cuantos(logrados, bloque)}.`, `Conseguí ${cuantos(logrados, bloque)}.`, `En la mochila van ${cuantos(logrados, bloque)}.`]), { resultado: true });
@@ -3409,26 +3825,135 @@ async function ejecutarAccion([tipo, arg1, arg2], t) {
       const bloque = enMochila.includes(pedido) ? pedido : nombreParecido(pedido, enMochila)[0] || pedido;
       // Puede que ya colocara la mesa ella sola al fabricar algo.
       if (bloque === 'crafting_table' && contar(bloque) === 0 && buscarMesa(8)) return true;
-      const ok = Boolean(await colocar(bloque, t));
+      // "coloca el hierro en el horno": el hierro crudo no es un bloque, lo que quiere es fundirlo.
+      if (!bot.registry.blocksByName[bloque] && Object.values(HORNO).includes(bloque)) return ejecutarAccion(['FUNDIR', bloque, arg2], t);
+      if (contar(bloque) === 0 && !(await fabricar(bloque, 1, t))) {
+        decir(`No llevo ${enGeneral(bloque)} y no me sale hacer${/s$/.test(enGeneral(bloque)) ? 'los' : 'lo'}.`);
+        return false;
+      }
+      const ok = Boolean(await colocar(contar(bloque) ? bloque : concretar(bloque), t));
       if (!ok) decir(`No pude colocar ${enEspanol(bloque)} aquí.`);
       return ok;
     }
-    case 'RECOGER':
-      await recogerItems(t, 12);
-      return true;
+    case 'RECOGER': {
+      const total = (f) => bot.inventory.items().filter(f).reduce((n, i) => n + i.count, 0);
+      const pedido = ALIAS_ITEMS[normalizar(arg1 || '')] || normalizar(arg1 || '');
+      const coincide = filtroEntrega(pedido);
+      const antes = total(coincide);
+      const tirados = Object.values(bot.entities).filter((e) => e.name === 'item' && e.position.distanceTo(bot.entity.position) < 16);
+      if (tirados.some((e) => !pedido || coincide({ name: e.getDroppedItem?.()?.name || '' }))) await recogerItems(t, 16);
+      const recogidos = total(coincide) - antes;
+      if (!pedido) {
+        if (recogidos > 0) decir(alma.fresca(['Recogí lo que había tirado.', 'Ya no queda nada en el suelo.']), { resultado: true });
+        else if (t.acciones.length === 1) decir('No veo nada tirado por aquí.', { resultado: true, parcial: true });
+        return true;
+      }
+      const pedidos = /^todo/.test(arg2 || '') ? 1 : leerCantidad(arg2, 1);
+      if (recogidos >= pedidos) {
+        decir(alma.fresca([`Recogí ${cuantos(recogidos, pedido)}.`, `Tengo ${cuantos(recogidos, pedido)}.`]), { resultado: true });
+        return true;
+      }
+      // No estaba en el suelo: "recoge una flor" es ir a cortarla.
+      return ejecutarAccion([lengua.esNatural(pedido) || bloquesPedidos(pedido).length ? 'PICAR' : 'CONSEGUIR', pedido, arg2 || '1'], t);
+    }
+    case 'TRAER': {
+      if (!arg1) return false;
+      const pedido = ALIAS_ITEMS[normalizar(arg1)] || normalizar(arg1);
+      const llevo = () => cuantosLleva(pedido);
+      const pedidos = arg2 ? leerCantidad(arg2, 1) : null;
+      const tengo = llevo();
+      // Si ya lo lleva, se lo da; si no, lo consigue primero en vez de contestar "no llevo".
+      if (tengo < (pedidos || 1) && hornoPendiente?.producto === pedido) { // todavía se está cocinando: lo espera, no sale a buscar más
+        const falta = Math.max(0, hornoPendiente.listo - Date.now());
+        if (falta > 4_000) decir(alma.fresca(['Todavía está en el horno. Apenas salga, te lo llevo.', 'Le falta un poquito al horno. Ya te lo paso.']), { recordar: true });
+        for (const fin = Date.now() + Math.min(falta, 120_000); Date.now() < fin;) { await dormir(300); verificar(t); }
+        if (hornoPendiente) await sacarDelHorno(t).catch((err) => { verificar(t); console.log(`[Horno] ${err.message}`); });
+      }
+      if (llevo() < (pedidos || 1)) {
+        const falta = (pedidos || (['log', 'stone', 'dirt', 'sand', 'gravel', 'coal'].includes(pedido) ? 5 : 1)) - tengo;
+        if (!(await ejecutarAccion(['CONSEGUIR', pedido, String(falta)], t)) && llevo() === 0) return false;
+      }
+      return darAlJugador(pedido, pedidos || undefined, t);
+    }
+    case 'TINTE': {
+      const color = normalizar(arg1 || '').replace(/_dye$/, '');
+      const hecho = await hacerTinte(color, arg2 ? leerCantidad(arg2, 1) : 0, t);
+      if (hecho) decir(alma.fresca([`Me ${hecho.n === 1 ? 'salió' : 'salieron'} ${cuantos(hecho.n, hecho.nombre)}.`, `Hice ${cuantos(hecho.n, hecho.nombre)}.`]), { resultado: true });
+      else if (color) decir(`No me salió el tinte ${enEspanol(`${color}_dye`).replace(/^tinte /, '')}.`);
+      return Boolean(hecho);
+    }
     case 'DAR':
       return darAlJugador(arg1, arg2 ? leerCantidad(arg2, undefined) : undefined, t);
     case 'GUARDAR_COFRE':
       return guardarEnCofre(t);
     case 'FUNDIR': {
-      if (!arg1) return false;
-      // Se admite tanto el resultado (iron_ingot) como el ingrediente (raw_iron, iron_ore).
-      const crudo = arg1.replace(/^(?:deepslate_)?(\w+)_ore$/, 'raw_$1');
-      const producto = HORNO[arg1] ? arg1 : Object.keys(HORNO).find((k) => HORNO[k] === crudo);
-      const ok = Boolean(producto) && (await fundir(producto, leerCantidad(arg2, 1), t));
-      if (ok) decir(`Recién salido del horno: ${enEspanol(producto)}.`, { resultado: true });
-      else decir(`No pude terminar con ${enEspanol(producto || arg1)} en el horno.`);
+      // Se admite el resultado (iron_ingot), el ingrediente (raw_iron, iron_ore), "carne" o nada ("ponlo al horno").
+      let pedido = ALIAS_ITEMS[normalizar(arg1 || '')] || normalizar(arg1 || '').replace('minecraft:', '');
+      const carnes = Object.values(ANIMALES_COMIDA);
+      if (pedido === 'carne' || (carnes.includes(pedido) && contar(pedido) === 0)) pedido = carnes.find((n) => contar(n) > 0) || pedido;
+      if (pedido === 'carne') {
+        decir('No llevo carne cruda.');
+        return false;
+      }
+      const productoDe = (x) => {
+        const crudo = x.replace(/^(?:deepslate_)?(\w+)_ore$/, 'raw_$1').replace(/^(iron|gold|copper)$/, 'raw_$1');
+        return HORNO[x] ? x : Object.keys(HORNO).find((k) => HORNO[k] === crudo) || (REGEX_TRONCO.test(x) ? 'charcoal' : null);
+      };
+      let producto = productoDe(pedido);
+      if (!producto && !arg1) producto = productoDe(crudoQueLleva() || '');
+      if (!producto) {
+        decir(arg1 ? `Eso no va al horno: ${enEspanol(pedido)}.` : 'No llevo nada que se pueda cocinar.');
+        return false;
+      }
+      const ok = await fundir(producto, leerCantidad(arg2, Math.min(contar(HORNO[producto]), 64) || 1), t);
+      if (ok) decir(alma.fresca([`Recién salido del horno: ${enEspanol(producto)}.`, `Ya salieron del horno: ${enEspanol(producto)}.`]), { resultado: true });
+      else decir(`No pude terminar con ${enEspanol(producto)} en el horno.`);
       return ok;
+    }
+    case 'SACAR_HORNO':
+      return hornoPendiente ? sacarDelHorno(t) : false;
+    case 'MEJORAR': {
+      const tipo = HERRAMIENTA_ES[normalizar(arg1 || 'pico')] || normalizar(arg1 || 'pickaxe').replace(/^\w+_(?=pickaxe|sword|axe|shovel|hoe)/, '');
+      const escala = ['wooden', 'stone', 'iron', 'diamond'];
+      const mejor = Math.max(-1, ...bot.inventory.items().filter((i) => i.name.endsWith(`_${tipo}`)).map((i) => escala.indexOf(i.name.split('_')[0])));
+      if (mejor >= 3) {
+        decir('Ya es de diamante, mejor no se puede.', { resultado: true });
+        return true;
+      }
+      return ejecutarAccion(['CRAFTEAR', `${escala[mejor + 1]}_${tipo}`, '1'], t);
+    }
+    case 'TIRAR': {
+      const pedido = ALIAS_ITEMS[normalizar(arg1 || '')] || normalizar(arg1 || '');
+      if (!pedido) return false;
+      let coincide = pedido === 'wooden' ? (i) => i.name.startsWith('wooden_') : filtroEntrega(pedido);
+      if (!bot.inventory.items().some(coincide)) {
+        const parecidos = nombreParecido(pedido, [...new Set(bot.inventory.items().map((i) => i.name))]);
+        coincide = (i) => parecidos.includes(i.name);
+      }
+      const cosas = bot.inventory.items().filter(coincide);
+      if (cosas.length === 0) {
+        decir(pedido === 'wooden' ? 'No llevo nada de madera.' : `No llevo ${enGeneral(pedido)}.`);
+        return false;
+      }
+      // Lejos de los dos, o lo volverían a recoger al momento.
+      const jugador = entidadJugador();
+      const yo = bot.entity.position;
+      const lado = jugador ? yo.minus(jugador.position) : new Vec3(1, 0, 0);
+      const largo = Math.hypot(lado.x, lado.z) || 1;
+      await bot.lookAt(yo.offset((lado.x / largo) * 5, 2, (lado.z / largo) * 5), true);
+      await dormir(150);
+      let restantes = arg2 ? leerCantidad(arg2, 1) : Infinity;
+      for (const item of cosas) {
+        verificar(t);
+        if (restantes <= 0) break;
+        const n = Math.min(item.count, restantes);
+        await bot.toss(item.type, null, n);
+        restantes -= n;
+        await dormir(250);
+      }
+      registrarAccion(`Tiró ${pedido === 'wooden' ? 'las cosas de madera' : enEspanol(pedido)}`);
+      decir(alma.fresca(['Fuera. Una cosa menos que cargar.', 'Lo tiré.', 'Adiós, no lo voy a extrañar.']), { resultado: true });
+      return true;
     }
     case 'SACAR_COFRE': {
       const pedido = ALIAS_ITEMS[arg1] || arg1 || '';
@@ -3437,17 +3962,22 @@ async function ejecutarAccion([tipo, arg1, arg2], t) {
       else decir('No encontré eso en ningún cofre cercano.');
       return sacados > 0;
     }
+    case 'COFRE_EQUIPO':
+      return tomarEquipo(/viaje/.test(arg1 || '') ? 'viaje' : /comida/.test(arg1 || '') ? 'comida' : /armadura/.test(arg1 || '') ? 'armadura' : 'todo', t);
+    case 'FIJAR_CAMA':
+      return fijarCama(t);
     case 'CONSEGUIR': {
       const material = ALIAS_ITEMS[normalizar(arg1 || '')] || normalizar(arg1 || '');
       const cantidad = leerCantidad(arg2, 1);
       let ok;
+      if (/^(dye|\w+_dye)$/.test(material)) return ejecutarAccion(['TINTE', material.replace(/_?dye$/, ''), String(cantidad)], t);
       if (viene_de_animal(material)) ok = await conseguirDeAnimal(material, cantidad, t);
-      else if (['log', 'wood', 'madera', 'tronco', 'troncos'].includes(material) || REGEX_TRONCO.test(material)) ok = (await picar('log', cantidad, t)) >= cantidad;
-      else if (FUENTES[material]) ok = (await picar(FUENTES[material], cantidad, t)) > 0;
+      else if (['log', 'wood', 'madera', 'tronco', 'troncos'].includes(material) || REGEX_TRONCO.test(material)) ok = (await picar(REGEX_TRONCO.test(material) ? material : 'log', cantidad, t)) >= cantidad;
+      else if (fuenteDe(material)) ok = (await picar(fuenteDe(material), cantidad, t)) > 0;
       else if (bloquesPedidos(material).length > 0) ok = (await picar(material, cantidad, t)) > 0; // iron_ore, stone, sand...
       else ok = await fabricar(material, cantidad, t);
-      if (ok) decir(alma.fresca([`Conseguí ${enEspanol(material)}.`, `Tengo ${enEspanol(material)}.`]), { resultado: true });
-      else decir(`No conseguí suficiente ${enEspanol(material)}.`);
+      if (ok) decir(alma.fresca([`Conseguí ${cuantos(cantidad, material)}.`, `Tengo ${cuantos(cantidad, material)}.`]), { resultado: true });
+      else decir(`No conseguí ${enGeneral(material)}.`);
       return ok;
     }
     case 'CUBO_AGUA': {
@@ -3465,7 +3995,7 @@ async function ejecutarAccion([tipo, arg1, arg2], t) {
     case 'DORMIR':
       return dormirEnCama(t);
     case 'RECUPERAR':
-      if (!muerte && memoria.lugares.muerte) muerte = { pos: new Vec3(memoria.lugares.muerte.x, memoria.lugares.muerte.y, memoria.lugares.muerte.z), hora: Date.now(), llevaba: 0 };
+      if (!muerte && memoria.lugares.muerte) muerte = { pos: new Vec3(memoria.lugares.muerte.x, memoria.lugares.muerte.y, memoria.lugares.muerte.z), hora: Date.now(), llevaba: 0, dim: memoria.lugares.muerte.dim || 'overworld' };
       return recuperarCosas(t);
     case 'RECORDAR':
       recordarHecho(arg1 || '');
@@ -3478,7 +4008,41 @@ async function ejecutarAccion([tipo, arg1, arg2], t) {
     }
     case 'IR_A':
       return irALugar(arg1 || 'casa', t);
+    case 'CRUZAR_PORTAL':
+      return aventura.cruzarPortal(/nether|infra/i.test(arg1 || '') ? 'nether' : /end|fin/i.test(arg1 || '') ? 'end' : '', t);
+    case 'ALCANZAR':
+      return aventura.alcanzar(t);
+    case 'PORTALITO':
+      return aventura.cruzarPortalito(t);
+    case 'DRAGON':
+      return aventura.pelearDragon(t, { soloCristales: /crist/i.test(arg1 || '') });
+    case 'PUENTE':
+      return aventura.puente(null, t, arg1 ? leerCantidad(arg1, 60) : 60);
+    case 'CIUDAD_END':
+      return aventura.marcoConElitros() ? aventura.tomarElitros(t) : aventura.buscarCiudad(t);
+    case 'VOLAR': {
+      const lugar = memoria.lugares[normalizar(arg1 || '')];
+      if (arg1 && !lugar && !/^(jugador|player)$/i.test(arg1) && normalizar(arg1) !== normalizar(CONFIG.jugador)) {
+        decir(`No sé dónde queda ${arg1} para ir volando.`);
+        return false;
+      }
+      if (lugar && (lugar.dim || 'overworld') !== aventura.dim()) {
+        decir('Eso está en otra dimensión, volando no llego.');
+        return false;
+      }
+      if (!lugar && !dondeAnda()) {
+        decir('No te veo para volar hacia ti.');
+        return false;
+      }
+      return aventura.volar(lugar || (() => dondeAnda() || bot.entity.position), t);
+    }
     case 'SEGUIR':
+      ejecutarModo(tipo);
+      llamadaHasta = Date.now() + 25_000;
+      olvidarAtasco(); // la vuelve a llamar: lo intenta otra vez
+      if (escondite) await salirDelHoyo(true);
+      if (!dondeAnda()) decir('No te veo por ningún lado. ¿Por dónde andas?', { recordar: true });
+      return true;
     case 'QUIETO':
       ejecutarModo(tipo);
       return true;
@@ -3545,15 +4109,18 @@ async function ejecutarPlan(acciones) {
   return resultado;
 }
 
-const REINTENTOS_IA = 2;
+const REINTENTOS_IA = 1; // cada intento es otra petición, y el segundo casi nunca arreglaba nada
+let turnoOrden = 0; // número de la última orden: si llega otra, la anterior no sigue por su cuenta
 
 /** Bucle de agente: ejecuta, y si algo falla le cuenta a la IA qué pasó para que busque otra forma. */
 // Encargos del jugador en curso: mientras haya uno (incluso mientras la IA piensa otra forma), no lo sigue.
 let ordenesEnCurso = 0;
 // Acciones que no son "trabajo": con ellas no cambia de modo.
-const SIN_TRABAJO = new Set(['SEGUIR', 'QUIETO', 'RECORDAR', 'EQUIPAR', 'GUARDAR_LUGAR', 'MONTAR', 'BAJAR']);
+const SIN_TRABAJO = new Set(['COFRE_EQUIPO', 'FIJAR_CAMA', 'CRUZAR_PORTAL', 'PORTALITO', 'VOLAR', 'SEGUIR', 'QUIETO', 'RECORDAR', 'EQUIPAR', 'GUARDAR_LUGAR', 'MONTAR', 'BAJAR']);
 
-async function cumplirOrden(orden, acciones, alTerminar = '') {
+async function cumplirOrden(orden, acciones, alTerminar = '', { local = false } = {}) {
+  const turno = ++turnoOrden;
+  ultimoObjeto = lengua.objetoDe(acciones) || ultimoObjeto;
   // Un encargo de trabajo: lo hace y se queda donde termina (no vuelve corriendo detrás del jugador).
   // Solo vuelve a seguirlo si el plan lo dice o si se lo pide ("sígueme", "ven").
   const vuelveConElJugador = acciones.some(([tipo, dato]) => tipo === 'SEGUIR' || (tipo === 'IR_A' && normalizar(dato || '') === 'jugador'));
@@ -3565,13 +4132,13 @@ async function cumplirOrden(orden, acciones, alTerminar = '') {
   encargoActual = orden;
   animo.sentir('cansancio', 0.08, 'llevas un buen rato trabajando');
   try {
-    await cumplirRondas(orden, acciones, alTerminar);
+    await cumplirRondas(orden, acciones, alTerminar, turno, local);
   } finally {
     if (--ordenesEnCurso === 0) encargoActual = '';
   }
 }
 
-async function cumplirRondas(orden, acciones, alTerminar) {
+async function cumplirRondas(orden, acciones, alTerminar, turno, local) {
   for (let ronda = 0; ronda <= REINTENTOS_IA && acciones.length > 0; ronda++) {
     const logrado = [];
     informeOrden = logrado;
@@ -3583,7 +4150,9 @@ async function cumplirRondas(orden, acciones, alTerminar) {
     }
     ultimoEncargoBien = res.ok;
     if (res.ok) contarResultado(logrado, alTerminar);
-    if (res.ok || res.cancelada || !botListo) return;
+    if (res.ok || res.cancelada || !botListo || turno !== turnoOrden) return;
+    // Era una orden clara y ya le contó qué falló: preguntarle a la IA solo gastaría peticiones (y a veces inventa).
+    if (local && res.pasos.some((p) => !p.ok && p.dijo.length)) return;
     const informe = res.pasos
       .map((p) => `${p.ok ? 'OK' : 'FALLÓ'} ${p.accion}${p.dijo.length ? ` (dijiste: ${p.dijo.join(' / ')})` : ''}`)
       .join('\n');
@@ -3600,7 +4169,8 @@ async function cumplirRondas(orden, acciones, alTerminar) {
         { json: true }
       )
     );
-    if (!respuesta) return;
+    // Mientras pensaba le pidieron otra cosa ("ven"): lo viejo se olvida.
+    if (!respuesta || turno !== turnoOrden) return;
     const plan = interpretarRespuesta(respuesta);
     decir(plan.decir, { recordar: true });
     animo.sentir(plan.siente, 0.3);
@@ -3656,6 +4226,47 @@ function sumarConfianza(puntos) {
 const pendientesJugador = [];
 let respuestaPendiente = false;
 
+/** Charla corta, preguntas de mirar y órdenes claras: se atienden al instante, sin IA y sin esperar su cola. */
+function atenderSinIA(texto) {
+  const corta = charlaCorta(texto);
+  if (corta !== null) {
+    recordarCharla('Jugador', texto);
+    console.log('[Plan] Charla corta, sin IA.');
+    if (corta) decir(corta, { recordar: true });
+    return true;
+  }
+  const duda = lengua.pregunta(texto, contextoLengua());
+  const dato = duda && responderPregunta(duda);
+  if (dato) {
+    recordarCharla('Jugador', texto);
+    console.log(`[Plan] Pregunta "${duda.tipo}", sin IA.`);
+    decir(dato, { recordar: true });
+    return true;
+  }
+  const orden = botListo && lengua.entender(texto, contextoLengua());
+  if (!orden) return false;
+  console.log(`[Plan] Orden clara, sin IA: ${orden.acciones.map((a) => a.join(':')).join(', ')}`);
+  // "busca una flor"... y mientras la busca: "pásamela". No cancela lo que hace: lo añade al final.
+  const sobreLoMismo = tarea && ordenesEnCurso && !enCombate && orden.acciones.every(([tipo, dato]) => tipo === 'TINTE' || (tipo === 'DAR' && dato && dato === ultimoObjeto && cuantosLleva(dato) === 0));
+  if (sobreLoMismo) {
+    recordarCharla('Jugador', texto);
+    tarea.acciones.push(...orden.acciones);
+    ultimoObjeto = lengua.objetoDe(orden.acciones) || ultimoObjeto;
+    decir(alma.fresca(['Apenas lo tenga, voy contigo.', 'Sí, en cuanto lo consiga.', 'Dame un segundo y te lo doy.']), { recordar: true });
+    return true;
+  }
+  if (!orden.charlar) {
+    recordarCharla('Jugador', texto);
+    const [pedida, cosa, n] = orden.acciones[0];
+    const tipo = pedida === 'TRAER' && cuantosLleva(cosa) >= (Number(n) || 1) ? 'DAR' : pedida; // ya lo lleva: no "te lo consigo"
+    const nombre = !cosa || /^(todo|carne|wooden)$/.test(cosa) ? '' : tipo === 'CAZAR' ? bicho(cosa) : tipo === 'IR_A' ? `la ${cosa}` : Number(n) > 1 ? cuantos(Number(n), FUENTES[cosa] || cosa) : un(FUENTES[cosa] || cosa);
+    const local = { QUIETO: 'quieto', SEGUIR: 'seguir' }[tipo];
+    decir(local ? frase(local) : alma.alEmpezar(tipo, nombre, personalidad.modos), { recordar: true });
+  }
+  cumplirOrden(texto, orden.acciones, '', { local: true }).catch((err) => console.error('[Agente]', err.message));
+  return !orden.charlar; // si además contó algo, ya va en camino y la IA le contesta
+}
+
 function procesarOrden(textoOriginal) {
   const texto = textoOriginal.replace(/\s+/g, ' ').trim().slice(0, 400);
   if (!texto || !/[a-záéíóúñ]/i.test(texto)) return Promise.resolve();
@@ -3667,6 +4278,7 @@ function procesarOrden(textoOriginal) {
   ultimaOrden = Date.now();
   sumarConfianza(1);
   console.log(`[Jugador] ${texto}`);
+  if (atenderSinIA(texto)) return Promise.resolve();
   pendientesJugador.push(texto);
   if (respuestaPendiente) return Promise.resolve(); // ya hay una respuesta en cola: irá con ella
   respuestaPendiente = true;
@@ -3683,27 +4295,8 @@ function procesarOrden(textoOriginal) {
 }
 
 async function responderOrden(texto) {
-  const corta = charlaCorta(texto);
-  if (corta !== null) {
-    // Charla corta (hola, gracias, jaja, chau...): frase de su personalidad, sin IA. "Ok" suelto: no contesta.
-    recordarCharla('Jugador', texto);
-    console.log('[Plan] Charla corta, sin IA.');
-    if (corta) decir(corta, { recordar: true });
-    return;
-  }
-  const rapida = ordenRapida(texto);
-  if (rapida) {
-    // Orden sencilla: se hace sin IA (0 peticiones) y contesta con una frase de su personalidad.
-    if (escondite && rapida[0][0] === 'SEGUIR') await salirDelHoyo(true);
-    recordarCharla('Jugador', texto);
-    console.log(`[Plan] Orden rápida, sin IA: ${rapida.map((a) => a.join(':')).join(', ')}`);
-const [tipo, dato] = rapida[0];
-    const cosa = tipo === 'CAZAR' ? bicho(dato) : tipo === 'CRAFTEAR' || tipo === 'EQUIPAR' ? un(dato) : dato ? enEspanol(dato) : '';
-    const local = { QUIETO: 'quieto', SEGUIR: 'seguir' }[tipo];
-    decir(local ? frase(local) : alma.alEmpezar(tipo, cosa, personalidad.modos), { recordar: true });
-    if (botListo) cumplirOrden(texto, rapida).catch((err) => console.error('[Agente]', err.message));
-    return;
-  }
+  const turno = turnoOrden;
+  const yaVa = botListo ? lengua.entender(texto, contextoLengua())?.acciones[0]?.[0] : null; // la parte clara ("ven") ya la está haciendo
   // Todo lo demás, en UNA petición: qué dice, qué siente, qué hace y cómo lo rematará al terminar.
   const relacionados = buscarRecuerdos(texto);
   const contenido =
@@ -3713,6 +4306,7 @@ const [tipo, dato] = rapida[0];
     (PIDE_CONSTRUIR.test(normalizar(texto)) ? '\n(Construir no sabes todavía: díselo con gracia, sin acciones, y ofrece traer los materiales.)' : '');
   recordarCharla('Jugador', texto);
 
+  const inicio = Date.now();
   const bruta = await consultarIA(rutaPara(texto), sistemaJugador(), contenido, { json: true });
   let respuesta = bruta ? interpretarRespuesta(bruta) : null;
   if (!respuesta?.decir && !respuesta?.acciones.length) {
@@ -3721,14 +4315,19 @@ const [tipo, dato] = rapida[0];
     respuesta = local ? { decir: local, acciones: extraerAcciones(local) }
       : { decir: elegir(['Perdona, me distraje. ¿Qué decías?', 'No te escuché bien, ¿me lo repites?', 'Se me fue la señal un segundo. ¿Cómo?']), acciones: [] };
   }
+  console.log(`[Tiempo] La IA tardó ${((Date.now() - inicio) / 1000).toFixed(1)} s en contestar.`);
   if (respuesta.siente) animo.sentir(respuesta.siente, 0.35);
   // Solo vale lo que acaba de contar: a veces la IA "recuerda" algo que ya sabía o que se inventó.
   const dichas = new Set(raices(texto));
   // Y se guarda con las palabras del jugador, no con la conclusión de la IA ("extraño a mi abuela" lo apuntó como "falleció").
   if (respuesta.recordar && raices(respuesta.recordar).some((w) => dichas.has(w))) recordarHecho(`${JUGADOR} te contó: "${texto.slice(0, 130)}"`);
-  decir(sinPreguntaFinal(respuesta.decir), { recordar: true });
-  // Si no le pidió nada, no sale corriendo a hacer cosas por un "gracias".
-  const acciones = PARECE_ORDEN.test(normalizar(texto)) ? respuesta.acciones.filter(([tipo]) => tipo !== 'RECORDAR') : [];
+  // Si no le pidió nada, no sale corriendo a hacer cosas por un "gracias". Si mientras pensaba le pidieron otra cosa, manda esa.
+  const acciones = PARECE_ORDEN.test(normalizar(texto)) && turno === turnoOrden
+    ? respuesta.acciones.filter(([tipo]) => tipo !== 'RECORDAR' && tipo !== yaVa && !(yaVa && tipo === 'IR_A')) : [];
+  // A veces la IA da por hecho lo que todavía no empieza ("Listo, ya tengo el pico"): eso sería mentir.
+  const presume = acciones.length > 0 && !['DAR', 'SEGUIR', 'QUIETO'].includes(acciones[0][0]) &&
+    /^(listo|lista|hecho|toma|ya (esta|tengo|tienes|lo|la|los|las|te|quite|hice|termine)|aqui (tienes|esta|va)|(una?|el|la) \w+,? ya|lo tengo|la tengo)\b/.test(normalizar(respuesta.decir).replace(/^[¡¿\s]+/, ''));
+  decir(presume ? alma.alEmpezar(acciones[0][0], acciones[0][1] && !/^todo/.test(acciones[0][1]) ? enEspanol(acciones[0][1]) : '', personalidad.modos) : sinPreguntaFinal(respuesta.decir), { recordar: true });
   if (acciones.length === 0) {
     expresar(animo.dominante());
     return;
@@ -3974,7 +4573,7 @@ function instintoCaida() {
 
 /** Con el cubo lleno puede bajar saltando desde más alto, como haría un jugador. */
 function ajustarCaidaPermitida() {
-  const salto = contar('water_bucket') > 0 ? 12 : 4;
+  const salto = aventura.enPeligro() ? 3 : contar('water_bucket') > 0 ? 12 : 4; // en el Nether el agua se evapora y en el End no hay suelo
   for (const mov of [movSeguir, movTrabajo]) if (mov) mov.maxDropDown = salto;
 }
 
@@ -4062,6 +4661,22 @@ function brazadas() {
   bot.setControlState('sprint', !salida);
 }
 
+/**
+ * En cada tick, tras el pathfinder: si el siguiente paso es dejarse caer (ya calculó que es seguro), da el paso.
+ * Él simula la caída antes y, si es alta, no logra confirmarla y se queda en el borde sin moverse.
+ */
+function dejarseCaer() {
+  const paso = botListo && bot.pathfinder.goal && ruta[0];
+  if (!paso || bot.vehicle || estaEnAgua() || paso.toBreak?.length || paso.toPlace?.length) return;
+  const yo = bot.entity.position;
+  const lejos = Math.hypot(paso.x - yo.x, paso.z - yo.z);
+  if (paso.y > yo.y - 2.5 || lejos > 1.7) return;
+  bot.look(Math.atan2(-(paso.x - yo.x), -(paso.z - yo.z)), 0, true);
+  bot.setControlState('sprint', false);
+  bot.setControlState('jump', false);
+  bot.setControlState('forward', lejos > 0.25);
+}
+
 function instintoNatacion() {
   const yo = bot.entity;
   if (!estaEnAgua() || bot.vehicle) {
@@ -4093,9 +4708,13 @@ function instintoNatacion() {
   if (!viajando()) bot.setControlState('jump', true);
 
   // Poco aire (menos de la mitad): mira arriba y nada hacia la superficie con todas sus fuerzas.
-  if (aire() < 10) {
+  if (aire() < (subiendo ? 17 : 10)) {
     if (!subiendo) console.log(`[Nadar] Le queda poco aire (${aire().toFixed(0)}/20): sube a la superficie.`);
     subiendo = true;
+    // Suelta lo que hacía: la ruta (o el pico) la seguía llevando al fondo.
+    if (bot.targetDigBlock) bot.stopDigging();
+    if (bot.pathfinder.goal) bot.pathfinder.setGoal(null);
+    bot.setControlState('jump', true);
     bot.look(yo.yaw, Math.PI / 2, true);
     bot.setControlState('forward', true);
     bot.setControlState('sprint', true);
@@ -4248,6 +4867,19 @@ function debeHuir(e) {
 }
 let huyendoDe = null;
 
+/** Para huir, sin saltos largos ni bordes: escapando de un creeper se tiró por un barranco. */
+function movimientosHuida() {
+  const mov = crearMovimientos({ colocaBloques: false });
+  mov.allowParkour = false;
+  mov.canDig = false;
+  mov.maxDropDown = 3;
+  mov.exclusionAreasStep.push((b) => (b.position && LADOS.some(([x, z]) => aventura.caidaEn(b.position.offset(x, 0, z), 5) >= 5) ? 12 : 0));
+  return mov;
+}
+
+// Un esqueleto dispara desde 15 bloques: apartarse a 7, o parar a 16, es seguir a tiro.
+const alcanceDe = (e) => (ARQUEROS.has(e.name) ? 15 : 7);
+
 /** Meta: estar a 16 bloques de todos los monstruos cercanos, no solo del primero. */
 class GoalHuir extends goals.Goal {
   constructor() {
@@ -4256,23 +4888,25 @@ class GoalHuir extends goals.Goal {
   }
 
   actualizar() {
-    this.peligros = hostilesCerca(20).map((e) => e.position.clone());
+    const cerca = hostilesCerca(26);
+    this.lejos = cerca.some((e) => ARQUEROS.has(e.name)) ? 22 : 16;
+    this.peligros = cerca.filter((e) => ARQUEROS.has(e.name) || e.position.distanceTo(bot.entity.position) < 20).map((e) => e.position.clone());
   }
 
   margen(nodo) {
-    return Math.min(...this.peligros.map((p) => Math.hypot(p.x - nodo.x, p.y - nodo.y, p.z - nodo.z)), 16);
+    return Math.min(...this.peligros.map((p) => Math.hypot(p.x - nodo.x, p.y - nodo.y, p.z - nodo.z)), this.lejos);
   }
 
   heuristic(nodo) {
-    return 16 - this.margen(nodo);
+    return this.lejos - this.margen(nodo);
   }
 
   isEnd(nodo) {
-    return this.margen(nodo) >= 16;
+    return this.margen(nodo) >= this.lejos;
   }
 
   hasChanged() {
-    const actuales = hostilesCerca(20);
+    const actuales = hostilesCerca(26).filter((e) => ARQUEROS.has(e.name) || e.position.distanceTo(bot.entity.position) < 20);
     const cambio = actuales.length !== this.peligros.length || actuales.some((e) => !this.peligros.some((p) => p.distanceTo(e.position) < 3));
     if (cambio) this.actualizar();
     return cambio;
@@ -4292,7 +4926,12 @@ function refugioJunto(peligro) {
 function huirSiConviene() {
   // En el agua huir no sirve (los ahogados nadan más rápido): lo seguro es seguir nadando hacia tierra.
   if (estaEnAgua() && !huyendoDe) return false;
-  const peligro = hostilesCerca(huyendoDe ? 11 : 7).find((e) => e === huyendoDe || (debeHuir(e) && puedeVer(e)));
+  const yo = bot.entity.position;
+  const peligro = hostilesCerca(20).find((e) => {
+    const d = e.position.distanceTo(yo);
+    if (e === huyendoDe && d < alcanceDe(e) + 4 && (!ARQUEROS.has(e.name) || d < 7 || puedeVer(e))) return true; // tras una pared el esqueleto ya no la alcanza
+    return d < (huyendoDe ? alcanceDe(e) + 4 : alcanceDe(e)) && debeHuir(e) && puedeVer(e);
+  });
   if (!peligro) {
     if (huyendoDe) {
       huyendoDe = null;
@@ -4309,7 +4948,7 @@ function huirSiConviene() {
     if (bot.pvp.target) bot.pvp.forceStop();
     if (bot.targetDigBlock) bot.stopDigging();
     enCombate = true; // pausa la tarea actual, que se retoma al estar a salvo
-    bot.pathfinder.setMovements(movSeguir);
+    bot.pathfinder.setMovements(movimientosHuida());
     bot.pathfinder.setGoal(refugioJunto(peligro) ? new goals.GoalFollow(entidadJugador(), 2) : new GoalHuir(), true);
     actualizarEmocion();
   }
@@ -4408,6 +5047,12 @@ async function salirDelHoyo(forzar = false) {
 
 async function instintoCombate() {
   if (escondiendose) return;
+  if (aventura.estado.enPuente || aventura.estado.volando) {
+    // En un puente o volando no persigue a nadie: solo se defiende de lo que tenga encima.
+    const encima = aventura.estado.enPuente && hostilesCerca(3.5)[0];
+    if (encima) bot.attack(encima);
+    return;
+  }
   if (escondite) {
     if (bot.entity.position.distanceTo(escondite.base) > 6) escondite = null; // la sacaron o murió
     else return void salirDelHoyo().catch((err) => console.log('[Hoyo]', err.message));
@@ -4424,6 +5069,11 @@ async function instintoCombate() {
 
   if (andamios) return; // arriba de la torre está a salvo: bajar a pelear sería una caída
   if (huirSiConviene()) return;
+  // Si la acaban de llamar, no se queda peleando con cualquiera: va. (Si le están pegando, sí se defiende.)
+  if (ahora < llamadaHasta && agresores.size === 0 && (entidadJugador()?.position.distanceTo(bot.entity.position) ?? 0) > 6) {
+    terminarCombate();
+    return;
+  }
   const enemigo = hostilesCerca(RADIO_COMBATE).find((e) => !debeHuir(e) && !ignorados.has(e.id) && (e === bot.pvp.target || puedeVer(e)));
   if (!enemigo) {
     terminarCombate();
@@ -4584,6 +5234,7 @@ const libre = () => botListo && !tarea && !enCombate && !gesticulando && !bot.is
 
 /** Parada no se queda como una estatua: te mira al hablar y, si no, curiosea alrededor. */
 async function instintoMirar() {
+  if (aventura.dim() === 'the_end') return; // mirar a un enderman a los ojos es buscar pelea
   if (!libre() || Date.now() < proximaMirada) return;
   const jugador = entidadJugador();
   const cerquita = jugador && jugador.position.distanceTo(bot.entity.position) < 12;
@@ -4652,6 +5303,7 @@ function saludoAgachado(entidad) {
 let regaloRecibido = null;
 function alRecibirRegalo(quien, objeto) {
   const jugador = entidadJugador();
+  if (botListo && quien === bot.entity && !tarea && Date.now() - ultimoBrazoJugador < 4_000 && objeto.getDroppedItem?.()) ultimoObjeto = objeto.getDroppedItem().name;
   if (!botListo || quien !== bot.entity || tarea || enCombate || !jugador || jugador.position.distanceTo(bot.entity.position) > 6) return;
   const item = objeto.getDroppedItem?.();
   if (!item || Date.now() - ultimoBrazoJugador > 4_000) return; // tirar algo también mueve el brazo
@@ -4703,11 +5355,11 @@ let ultimaTareaPropia = 0;
  */
 function elegirTareaPropia() {
   const yo = bot.entity.position;
-  const cercaDeMi = (pos, d) => pos && pos.distanceTo(yo) <= d;
+  const cercaDeMi = (pos, d) => Boolean(pos) && Math.hypot(pos.x - yo.x, pos.y - yo.y, pos.z - yo.z) <= d; // lo recordado son solo coordenadas
   const siguiendo = modo === 'SEGUIR';
   const radio = siguiendo ? 24 : 48;
   const horno = estacionConocida('furnace');
-  const cofre = buscarCofre(radio) || (memoria.lugares.cofre && new Vec3(memoria.lugares.cofre.x, memoria.lugares.cofre.y, memoria.lugares.cofre.z));
+  const cofre = buscarCofre(radio)?.position || (memoria.lugares.cofre && new Vec3(memoria.lugares.cofre.x, memoria.lugares.cofre.y, memoria.lugares.cofre.z));
   const crudos = Object.entries(HORNO).filter(([, c]) => Object.values(ANIMALES_COMIDA).includes(c) && contar(c) > 0);
   const tiene = (re) => bot.inventory.items().some((i) => re.test(i.name));
   const pilasDeMaterial = bot.inventory.items().filter((i) => !debeConservar(i)).length;
@@ -4717,7 +5369,7 @@ function elegirTareaPropia() {
     const [asado, crudo] = crudos[0];
     return { acciones: [['FUNDIR', asado, String(contar(crudo))]], frases: ['Voy a asar esta carne.', 'Se me antojó carne asada.', 'Prendo el horno un rato.'] };
   }
-  if (bot.food <= 16 && puntosDeComida() < 6 && !siguiendo) return { acciones: [['COMIDA']], frases: ['Voy a buscar algo de comer.', 'Me está sonando la panza. Ahora vuelvo.'] };
+  if (bot.food <= 16 && puntosDeComida() < 6 && !siguiendo && hayComidaCerca()) return { acciones: [['COMIDA']], frases: ['Voy a buscar algo de comer.', 'Me está sonando la panza. Ahora vuelvo.'] };
   if (!tiene(/_(sword|axe)$/)) return { acciones: [['CRAFTEAR', tiene(/_pickaxe$/) ? 'stone_sword' : 'wooden_sword', '1']], frases: ['Me voy a hacer una espada, por si acaso.', `Sin arma no estoy ${g('tranquila', 'tranquilo')}. Me hago una.`] };
   if (!tiene(/_pickaxe$/)) return { acciones: [['CRAFTEAR', 'wooden_pickaxe', '1']], frases: ['Me hago un pico, siempre sirve.', 'Necesito un pico. Me armo uno.'] };
   if (pilasDeMaterial >= 8 && cercaDeMi(cofre, radio)) return { acciones: [['GUARDAR_COFRE']], frases: ['Voy a ordenar el cofre, que esto es un desastre.', 'Tengo demasiadas cosas encima. Voy a guardarlas.'] };
@@ -4732,7 +5384,7 @@ function elegirTareaPropia() {
 }
 
 async function instintoTareaPropia() {
-  if (!INICIATIVA_TAREAS || tarea || enCombate || bot.isSleeping || bot.vehicle || huyendoDe || bot.health < 10) return;
+  if (!INICIATIVA_TAREAS || aventura.enPeligro() || tarea || enCombate || bot.isSleeping || bot.vehicle || huyendoDe || bot.health < 10) return;
   const ahora = Date.now();
   // Sin arma no espera tres minutos: es lo primero que haría cualquiera al empezar (o tras morir).
   const pausa = tieneArma() ? PAUSA_TAREAS_MS : 25_000;
@@ -4743,7 +5395,8 @@ async function instintoTareaPropia() {
   if (!eleccion) return;
   decir(alma.fresca(eleccion.frases));
   registrarAccion(`Por iniciativa propia: ${eleccion.acciones.map((a) => a.join(':')).join(', ')}`);
-  ejecutarPlan(eleccion.acciones).catch((err) => console.error('[Plan]', err.message));
+  // Si no pudo (en una cueva no hay árboles), no lo repite cada medio minuto.
+  ejecutarPlan(eleccion.acciones).then((res) => { if (!res.ok && !res.cancelada) ultimaTareaPropia = Date.now() + 4 * 60_000; }).catch((err) => console.error('[Plan]', err.message));
 }
 
 // ------------------------------------------------------------- Resúmenes
@@ -4770,6 +5423,8 @@ async function resumirSesion(forzar = false) {
 const ANIMALES_COMIDA = { cow: 'beef', mooshroom: 'beef', pig: 'porkchop', sheep: 'mutton', chicken: 'chicken', rabbit: 'rabbit' };
 // El pollo crudo puede envenenar: solo se come asado.
 const COMIDA_PROHIBIDA = ['rotten_flesh', 'spider_eye', 'poisonous_potato', 'pufferfish', 'chicken', 'suspicious_stew'];
+/** ¿Hay de dónde sacar comida? Sin animales ni cofre a la vista, "voy a cazar algo" es hablar por hablar. */
+const hayComidaCerca = () => !aventura.enPeligro() && Boolean(buscarCofre() || bot.nearestEntity((e) => ANIMALES_COMIDA[e.name] && !esCria(e) && e.position.distanceTo(bot.entity.position) < 48));
 const esComida = (i) => Boolean(bot.registry.foodsByName[i.name]) && !COMIDA_PROHIBIDA.includes(i.name);
 const puntosDeComida = () => bot.inventory.items().filter(esComida).reduce((n, i) => n + bot.registry.foodsByName[i.name].foodPoints * i.count, 0);
 
@@ -4835,6 +5490,10 @@ function jugadorDurmiendo() {
 }
 
 async function dormirEnCama(t) {
+  if (aventura.enPeligro()) {
+    decir('¿Una cama aquí? Explotaría. Ni loca.'.replace('loca', g('loca', 'loco')));
+    return false;
+  }
   if (!esDeNoche() && !(bot.isRaining && bot.thunderState > 0)) {
     decir('Todavía no es de noche, no tengo sueño.');
     return false;
@@ -4889,6 +5548,7 @@ async function dormirEnCama(t) {
 }
 
 // ---------------------------------------------------- Recuperar al morir
+let rescate = null; // la mochila que estaba yendo a buscar
 let muerte = null; // { pos, hora, llevaba }
 let causaMuerte = ''; // "LunaTest was slain by Zombie": la dice el servidor al morir
 
@@ -4896,16 +5556,30 @@ async function recuperarCosas(t) {
   const datos = muerte;
   muerte = null;
   if (!datos) return false;
+  rescate = { ...datos, veces: (datos.veces || 0) + 1 }; // si muere por el camino, lo bueno sigue estando allí
+  // Murió al otro lado de un portal que tiene aquí cerca (la cama junto al del End): cruza y va por ellas.
+  const alOtroLado = { the_end: 'end_portal', the_nether: 'nether_portal' }[datos.dim];
+  if (alOtroLado && aventura.dim() === 'overworld' && aventura.buscarPortal([alOtroLado], 48)) await aventura.cruzarPortal(datos.dim === 'the_end' ? 'end' : 'nether', t);
+  if (datos.dim && datos.dim !== aventura.dim()) {
+    decir(`Mis cosas se quedaron en ${datos.dim === 'the_end' ? 'el End' : datos.dim === 'the_nether' ? 'el Nether' : 'el otro mundo'}. Desde aquí no puedo ir por ellas.`, { recordar: true });
+    return false;
+  }
   if (datos.pos.distanceTo(bot.entity.position) > 600) {
     decir('Morí demasiado lejos, mis cosas ya no se pueden recuperar.');
     return false;
   }
   const antes = bot.inventory.items().reduce((n, i) => n + i.count, 0);
+  if (datos.pos.distanceTo(bot.entity.position) > 32) await irDificil(new goals.GoalNearXZ(datos.pos.x, datos.pos.z, 16), t).catch(() => verificar(t));
+  if (hondura(datos.pos.floored(), 6) > 4) {
+    decir('Mis cosas quedaron en el fondo del agua. Las doy por perdidas, no me voy a ahogar otra vez.', { recordar: true });
+    return false;
+  }
   await irDificil(cerca(datos.pos, 2), t);
   // Los ítems se esparcen al morir: se recogen en un radio amplio, varias pasadas.
   for (let pasada = 0; pasada < 3; pasada++) await recogerItems(t, 12);
   const recuperados = bot.inventory.items().reduce((n, i) => n + i.count, 0) - antes;
   if (recuperados > 0) animo.sentir('alegria', 0.4, 'recuperaste tus cosas');
+  rescate = null;
   decir(recuperados > 0 ? alma.fresca(['¡Recuperé mis cosas!', 'Todo de vuelta en mi mochila. Qué alivio.']) : 'No quedaba nada donde me morí. Qué pena.');
   if (recuperados > 0) registrarAccion(`Recuperó ${recuperados} objetos tras morir`);
   return recuperados > 0;
@@ -4922,7 +5596,8 @@ function instintoNecesidades() {
 
   // Los ítems de una muerte desaparecen a los 5 minutos: es lo más urgente.
   if (muerte && !tarea && ahora - muerte.hora > 3_000) {
-    if (ahora - muerte.hora > 4.5 * 60_000 || bot.inventory.items().length >= muerte.llevaba) {
+    // En otra dimensión, sin nadie allí, el tiempo no corre para lo que quedó en el suelo.
+    if (ahora - muerte.hora > (muerte.dim && muerte.dim !== aventura.dim() ? 15 : 4.5) * 60_000 || bot.inventory.items().length >= muerte.llevaba) {
       muerte = null; // demasiado tarde, o el mundo tiene keepInventory
       return;
     }
@@ -4939,7 +5614,13 @@ function instintoNecesidades() {
     return;
   }
 
+  if (hornoPendiente && !tarea && !ordenesEnCurso && ahora > hornoPendiente.listo && hornoPendiente.pos.distanceTo(bot.entity.position) < 40) {
+    ejecutarPlan([['SACAR_HORNO']]).catch((err) => console.error('[Plan]', err.message));
+    return;
+  }
+
   if (!tarea && !bot.vehicle && ahora > proximaComida && bot.food <= 14 && puntosDeComida() === 0) {
+    if (ahora < llamadaHasta || !hayComidaCerca()) { proximaComida = ahora + 15_000; return; }
     proximaComida = ahora + 3 * 60_000;
     decir(frase('hambre'));
     ejecutarPlan([['COMIDA']]).catch((err) => console.error('[Plan]', err.message));
@@ -4973,10 +5654,13 @@ function iniciarInstintos() {
     await instintoCombate();
     if (!botListo) return;
     actualizarEmocion();
-    if (modo === 'SEGUIR' && !tarea && !ordenesEnCurso && !enCombate) seguirJugador();
+    if (modo === 'SEGUIR' && !tarea && !ordenesEnCurso && !enCombate && !subiendo && !aventura.estado.esquivando) seguirJugador();
+    else if (entidadJugador()) rastro = { x: entidadJugador().position.x, y: entidadJugador().position.y, z: entidadJugador().position.z, hora: Date.now() };
   });
   cadaCierto(5_000, instintoIniciativa);
   cadaCierto(400, instintoMirar);
+  cadaCierto(150, aventura.instintoLava);
+  cadaCierto(60, () => (aventura.dim() === 'the_end' ? aventura.reflejoAliento() : undefined)); // también si solo sigue al jugador
   cadaCierto(5_000, instintoObservar);
   cadaCierto(15_000, instintoTareaPropia);
   cadaCierto(30 * 60_000, () => resumirSesion(false));
@@ -4986,7 +5670,7 @@ function iniciarInstintos() {
   cadaCierto(1_000, instintoDesatasco);
   cadaCierto(20_000, async () => {
     if (tarea || enCombate || bot.autoEat.isEating) return;
-    await bot.armorManager.equipAll();
+    await ponerArmadura();
     await equiparEscudo();
   });
 }
@@ -5150,6 +5834,7 @@ function puedeMandar(usuario) {
 
 function atenderChat(usuario, mensaje, privado = false) {
   if (!usuario || usuario === bot.username || !puedeMandar(usuario)) return;
+  if (/\]$/.test(mensaje) && !mensaje.includes('[')) return; // "[Luis: Teleported Luna to Luis]": lo dice un comando, no él
   const clave = `${usuario.toLowerCase()}|${mensaje}`;
   const ahora = Date.now();
   if (ahora - (chatAtendido.get(clave) || 0) < 3_000) return;
@@ -5177,6 +5862,174 @@ function explicarExpulsion(motivo) {
   return Boolean(caso?.[2]);
 }
 
+/**
+ * Desde la 1.21.6 "correr" y "planear" tienen otros números, y mineflayer sigue mandando los antiguos: el servidor
+ * entendía otra cosa al correr y expulsaba al abrir los élitros. Se mandan por su nombre, que sirve en todas.
+ */
+function corregirAcciones(b) {
+  const original = b._client.write.bind(b._client);
+  let nombres = null;
+  b._client.write = (paquete, datos) => {
+    if (paquete === 'entity_action' && typeof datos?.actionId === 'number') {
+      nombres ??= Object.values(b.registry?.protocol?.play?.toServer?.types?.packet_entity_action?.[1]?.find((x) => x.name === 'actionId')?.type?.[1]?.mappings || {});
+      const nombre = { 3: 'start_sprinting', 4: 'stop_sprinting', 8: nombres.find((n) => /fall_flying|elytra/.test(n)) }[datos.actionId];
+      if (nombre && nombres.includes(nombre)) return original(paquete, { ...datos, actionId: nombre });
+    }
+    return original(paquete, datos);
+  };
+}
+
+/**
+ * Dos manías del pathfinder que la dejaban cavando sin avanzar:
+ *  - Mientras piensa ya ejecuta el borrador de la ruta: picaba aquí, ponía un bloque allá y volvía a empezar. Con un
+ *    borrador solo camina; pica y coloca cuando la ruta está decidida.
+ *  - Cualquier cambio de bloque cercano le borra el plan y corta el picado: también el bloque que ella misma acaba de
+ *    picar (ya contaba con eso) o la hierba que se vuelve tierra.
+ */
+function afinarPathfinder() {
+  bot.prependListener('path_update', (r) => {
+    if (r.status !== 'partial') return;
+    const hasta = r.path.findIndex((n) => n.toBreak?.length || n.toPlace?.length);
+    if (hasta < 0) return;
+    r.path = r.path.slice(0, hasta);
+    // Nunca vacía: goto() entiende "ruta vacía" como "ya llegó". Un paso en el sitio donde está = esperar pensando.
+    if (!hasta) r.path.push(Object.assign(bot.entity.position.clone(), { toBreak: [], toPlace: [] }));
+  });
+  let picando = null; // bloque que está quitando la propia ruta
+  const cavar = bot.dig.bind(bot);
+  bot.dig = async (bloque, ...resto) => {
+    const mia = bot.pathfinder.isMining() ? bloque?.position?.clone() : null;
+    if (mia) picando = mia;
+    try {
+      return await cavar(bloque, ...resto);
+    } finally {
+      if (mia) setTimeout(() => { if (picando === mia) picando = null; }, 250);
+    }
+  };
+  const original = bot.listeners('blockUpdate').find((f) => /isPositionNearPath/.test(String(f)));
+  if (!original) return;
+  bot.removeListener('blockUpdate', original);
+  bot.on('blockUpdate', (antes, ahora) => {
+    if (!antes || !ahora) return;
+    // Solo a mitad de un camino largo. Con el último bloque, o si la meta es mirar un bloque, hay que volver a comprobar si ya llegó.
+    const sigueCamino = ruta.length > 1 && !(bot.pathfinder.goal instanceof goals.GoalLookAtBlock);
+    if (sigueCamino && picando && ahora.boundingBox === 'empty' && ahora.position.equals(picando) && !/water|lava/.test(ahora.name)) return;
+    const igualDeSolido = antes.boundingBox === 'block' && ahora.boundingBox === 'block' && String(antes.shapes) === String(ahora.shapes);
+    if (igualDeSolido) return;
+    original(antes, ahora);
+  });
+}
+
+/**
+ * findBlocks de mineflayer crea un objeto por cada bloque que mira, y se llama a cada rato (menas, agua, portales, cofres...).
+ * Para buscar por id basta con comparar números. Va de las secciones cercanas a las lejanas y para cuando ya no puede haber
+ * nada más cerca. Las búsquedas con función o con datos extra siguen por el camino de siempre.
+ */
+function acelerarBusquedas() {
+  const original = bot.findBlocks;
+  const estadosDe = new Map(); // id de bloque -> sus estados
+  const estados = (id) => {
+    if (!estadosDe.has(id)) {
+      const b = bot.registry.blocks[id];
+      estadosDe.set(id, b ? Array.from({ length: b.maxStateId - b.minStateId + 1 }, (_, i) => b.minStateId + i) : []);
+    }
+    return estadosDe.get(id);
+  };
+  const hueco = (c, desde) => Math.max(desde - c, c - (desde + 15), 0); // distancia en un eje hasta una sección
+
+  bot.findBlocks = (opciones) => {
+    const { matching, useExtraInfo, maxDistance = 16, count = 1 } = opciones;
+    if (useExtraInfo || ![].concat(matching).every(Number.isInteger)) return original(opciones);
+    const buscados = new Set([].concat(matching).flatMap(estados));
+    if (!buscados.size) return [];
+    const centro = (opciones.point || bot.entity.position).floored();
+    const minY = bot.game.minY ?? 0;
+    const tope = maxDistance ** 2;
+
+    const secciones = [];
+    for (let cx = (centro.x - maxDistance) >> 4; cx <= (centro.x + maxDistance) >> 4; cx++) {
+      for (let cz = (centro.z - maxDistance) >> 4; cz <= (centro.z + maxDistance) >> 4; cz++) {
+        const columna = bot.world.getColumn(cx, cz);
+        if (!columna) continue;
+        const plano = hueco(centro.x, cx * 16) ** 2 + hueco(centro.z, cz * 16) ** 2;
+        columna.sections.forEach((seccion, i) => {
+          const y = minY + i * 16;
+          const d2 = plano + hueco(centro.y, y) ** 2;
+          if (!seccion || d2 > tope) return;
+          const paleta = seccion.palette ?? (seccion.data?.value === undefined ? null : [seccion.data.value]); // toda de un solo bloque
+          if (paleta && !paleta.some((estado) => buscados.has(estado))) return;
+          secciones.push({ columna, x: cx * 16, y, z: cz * 16, d2 });
+        });
+      }
+    }
+    secciones.sort((a, b) => a.d2 - b.d2);
+
+    let hallados = [];
+    const p = { x: 0, y: 0, z: 0 };
+    for (const s of secciones) {
+      if (hallados.length >= count) {
+        hallados.sort((a, b) => a.d2 - b.d2);
+        hallados.length = count;
+        if (hallados[count - 1].d2 <= s.d2) break;
+      }
+      for (p.y = s.y; p.y < s.y + 16; p.y++) {
+        for (p.z = 0; p.z < 16; p.z++) {
+          for (p.x = 0; p.x < 16; p.x++) {
+            const d2 = (s.x + p.x - centro.x) ** 2 + (p.y - centro.y) ** 2 + (s.z + p.z - centro.z) ** 2;
+            if (d2 <= tope && buscados.has(s.columna.getBlockStateId(p))) hallados.push({ x: s.x + p.x, y: p.y, z: s.z + p.z, d2 });
+          }
+        }
+      }
+    }
+    return hallados.sort((a, b) => a.d2 - b.d2).slice(0, count).map((h) => new Vec3(h.x, h.y, h.z));
+  };
+}
+
+/**
+ * En las versiones nuevas prismarine-item devuelve los encantamientos envueltos en un objeto y mineflayer espera una lista:
+ * con cualquier pieza encantada, picar fallaba siempre ("enchantments.concat is not a function").
+ */
+function corregirEncantos() {
+  const hechos = new WeakSet();
+  const corregir = (item) => {
+    const proto = item && Object.getPrototypeOf(item);
+    const original = proto && !hechos.has(proto) && Object.getOwnPropertyDescriptor(proto, 'enchants');
+    if (!original?.get) return;
+    hechos.add(proto);
+    Object.defineProperty(proto, 'enchants', { ...original, get() {
+      const crudo = original.get.call(this);
+      const lista = Array.isArray(crudo) ? crudo : crudo?.enchantments || [];
+      return lista.map((x) => ({ name: x.name ?? bot.registry.enchantments?.[x.id]?.name ?? null, lvl: x.lvl ?? x.level ?? 1 }));
+    } });
+  };
+  bot.inventory.items().forEach(corregir);
+  bot.inventory.on('updateSlot', (_hueco, _antes, item) => corregir(item));
+}
+
+/**
+ * Mirar a los ojos a un enderman es provocarlo, y al caminar mira al frente, justo a esa altura. Si hay uno en la mirada,
+ * baja la vista. No al apuntar con el arco ni si ya la está atacando.
+ */
+function provocaEnderman(giro, cabeceo) {
+  if (!botListo || bot.usingHeldItem || Math.abs(cabeceo) > 0.6) return false;
+  const ojos = bot.entity.position.offset(0, 1.62, 0);
+  const hacia = new Vec3(-Math.sin(giro) * Math.cos(cabeceo), Math.sin(cabeceo), -Math.cos(giro) * Math.cos(cabeceo));
+  return Object.values(bot.entities).some((e) => {
+    if (e.name !== 'enderman' || agresores.has(e.id)) return false;
+    const d = e.position.offset(0, 2.55, 0).minus(ojos);
+    const lejos = d.norm();
+    return lejos < 64 && d.scaled(1 / lejos).dot(hacia) > 1 - 0.3 / Math.max(lejos, 2);
+  });
+}
+
+function bajarLaVista() {
+  const mirar = bot.look.bind(bot);
+  // Forzado: girando poco a poco, la mirada pasaría justo por sus ojos.
+  bot.look = (giro, cabeceo, forzar) => (provocaEnderman(giro, cabeceo) ? mirar(giro, -0.9, true) : mirar(giro, cabeceo, forzar));
+  // Y quieta: puede aparecer uno justo delante.
+  bot.on('physicsTick', () => { if (provocaEnderman(bot.entity.yaw, bot.entity.pitch)) mirar(bot.entity.yaw, -0.9, true); });
+}
+
 async function conectarMinecraft() {
   const puerto = await elegirPuerto();
   console.log(`[Minecraft] Conectando a ${CONFIG.mcHost}:${puerto}...`);
@@ -5199,13 +6052,19 @@ async function conectarMinecraft() {
         }
       : { auth: 'offline' })
   });
+  bot.setMaxListeners(40); // cada instinto escucha los ticks: no es una fuga
   compatibilidadFabric(bot._client);
+  corregirAcciones(bot);
   for (const plugin of [pathfinder, collectBlock, pluginCombate, armorManager, autoEat]) bot.loadPlugin(plugin);
 
   bot.once('spawn', () => {
     botListo = true;
     intentosConexion = 0;
     ultimaActividad = Date.now();
+    acelerarBusquedas();
+    corregirEncantos();
+    bajarLaVista();
+    afinarPathfinder();
     vigilarColocacion();
     vigilarPasajeros();
     movSeguir = crearMovimientos({ colocaBloques: false });
@@ -5225,12 +6084,26 @@ async function conectarMinecraft() {
   });
 
   bot.on('path_update', corregirRuta);
+  let dimensionAnterior = aventura.dim();
+  bot.on('game', () => { // también al morir y reaparecer en otra dimensión
+    if (!botListo || aventura.dim() === dimensionAnterior) return;
+    dimensionAnterior = aventura.dim();
+    setTimeout(() => botListo && !tarea && (movSeguir = crearMovimientos({ colocaBloques: aventura.enPeligro() }), movTrabajo = crearMovimientos({ colocaBloques: true })), 1_500);
+  });
+  bot.on('path_update', ({ status }) => {
+    if (status === 'noPath' || status === 'timeout') setImmediate(() => botListo && escalarHaciaJugador());
+  });
   for (const evento of ['path_reset', 'path_stop', 'goal_reached']) bot.on(evento, () => { ruta = []; });
   bot.on('physicsTick', instintoPuertas);
   bot.on('physicsTick', instintoCaida);
   bot.on('physicsTick', brazadas);
+  bot.on('physicsTick', dejarseCaer);
   bot.on('physicsTick', reflejoEscudo);
   bot.on('entityHurt', alSerHerida);
+  bot._client.on('tracked_waypoint', seguirBarraLocalizadora);
+  bot._client.on('game_state_change', (datos) => {
+    if ((datos.reason === 4 || datos.reason === 'win_game') && datos.gameMode !== 1) bot._client.write('client_command', bot.supportFeature('respawnIsPayload') ? { payload: 0 } : { actionId: 0 });
+  });
   bot.on('entitySwingArm', (e) => {
     if (e === entidadJugador()) ultimoBrazoJugador = Date.now();
   });
@@ -5245,8 +6118,11 @@ async function conectarMinecraft() {
     escondite = null;
     bot.pvp.forceStop();
     bot.pathfinder.setGoal(null);
-    guardarLugar('muerte', bot.entity.position);
-    muerte = { pos: bot.entity.position.clone(), hora: Date.now(), llevaba: bot.inventory.items().length };
+    const lleva = bot.inventory.items().length;
+    if (rescate && lleva < rescate.llevaba) muerte = rescate.veces < 3 ? rescate : null; // murió yendo por sus cosas: siguen donde estaban, pero no lo intenta sin fin
+    else muerte = { pos: bot.entity.position.clone(), hora: Date.now(), llevaba: lleva, dim: aventura.dim() };
+    rescate = null;
+    if (muerte && !muerte.veces) guardarLugar('muerte', muerte.pos);
     // El mensaje de muerte del servidor (con la causa) llega justo después: se espera un momento.
     setTimeout(() => {
       const causa = causaMuerte;

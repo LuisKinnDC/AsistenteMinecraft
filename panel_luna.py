@@ -37,6 +37,7 @@ SKIN_GUARDADA = RAIZ / "recursos" / "skin_luna.png"
 ICONO = next((p for p in (RECURSOS / "recursos" / "luna.ico", RAIZ / "recursos" / "luna.ico") if p.exists()), None)
 CARPETA_FUENTES = next((p for p in (RECURSOS / "recursos" / "fuentes", RAIZ / "recursos" / "fuentes") if p.exists()), None)
 CARPETA_BOT = RAIZ / "bot-minecraft"
+ARCHIVO_REGISTRO = RAIZ / "registro.log"  # lo mismo que la pestaña «Registro», guardado: sirve para ver qué falló ayer
 CARPETA_VOZ = RAIZ / "sentidos-voz"
 ARCHIVO_ENV = RAIZ / ".env"
 ARCHIVO_ORBE = CARPETA_VOZ / "orb_config.json"
@@ -45,7 +46,7 @@ NODE_INCLUIDO = RAIZ / "runtime" / "node" / "node.exe"
 PYTHON_INCLUIDO = RAIZ / "runtime" / "python" / "python.exe"
 ARCHIVO_DB = CARPETA_BOT / "memoria_luna.db"
 URI_BOT = "ws://localhost:8080"
-VERSION = "1.2.1"  # crear_instalador.py la lee de aquí
+VERSION = "1.2.7"  # crear_instalador.py la lee de aquí
 REPOSITORIO = "https://github.com/LuisKinnDC/AsistenteMinecraft"
 ARCHIVO_TERCEROS = RAIZ / "LICENCIAS_TERCEROS.txt"
 ARCHIVO_TERMINOS = RAIZ / "TERMINOS.txt"
@@ -233,7 +234,7 @@ class Caja(tk.Frame):
     y crece o encoge con él, sin depender del lienzo.
     """
 
-    def __init__(self, padre, fondo=C.tarjeta, borde=C.borde, radio=12, relleno=16, expandir=False):
+    def __init__(self, padre, fondo=C.tarjeta, borde=C.borde, radio=12, relleno=16):
         super().__init__(padre, bg=padre.cget("bg"))
         self.fondo_caja, self.borde, self.radio = fondo, borde, px(radio)
         self.lienzo = tk.Canvas(self, bg=padre.cget("bg"), highlightthickness=0, bd=0)
@@ -412,7 +413,7 @@ class Marca(tk.Frame):
         self.lbl = tk.Label(self, text=texto, bg=bg, fg=C.texto, font=F[fuente], bd=0, padx=0)
         self.lbl.pack(side="left")
         al_pulsar(self, self._pulsar)
-        self.traza = variable.trace_add("write", lambda *_: self._pintar())
+        variable.trace_add("write", lambda *_: self._pintar())
         self._pintar()
 
     def _marcado(self):
@@ -665,7 +666,7 @@ class Registro:
     """Consola hundida con filas: hora · ETIQUETA · mensaje, y filtro por categoría."""
 
     def __init__(self, padre, vacio=""):
-        self.caja = Caja(padre, fondo=C.hundido, radio=8, relleno=12, expandir=True)
+        self.caja = Caja(padre, fondo=C.hundido, radio=8, relleno=12)
         cuerpo = self.caja.cuerpo
         self.texto = tk.Text(cuerpo, bg=C.hundido, fg=C.tenue, relief="flat", bd=0, highlightthickness=0, wrap="word",
                              font=F["mono_sm"], state="disabled", cursor="arrow", spacing1=px(3), spacing3=px(5),
@@ -946,6 +947,18 @@ def procesos_sueltos():
     return sueltos
 
 
+def apuntar(clave, linea):
+    """Guarda la línea en registro.log (como mucho 2 MB: al pasarse, lo viejo queda en registro_anterior.log)."""
+    linea = re.sub(r"gsk_\w{8,}|AIza[\w-]{8,}", "(clave)", linea)  # una clave nunca acaba en el archivo
+    try:
+        if ARCHIVO_REGISTRO.exists() and ARCHIVO_REGISTRO.stat().st_size > 2_000_000:
+            ARCHIVO_REGISTRO.replace(ARCHIVO_REGISTRO.with_name("registro_anterior.log"))
+        with open(ARCHIVO_REGISTRO, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {clave:7} {linea}\n")
+    except OSError:
+        pass  # sin permiso o disco lleno: el panel sigue igual
+
+
 class Componente:
     def __init__(self, clave, nombre):
         self.clave = clave
@@ -960,7 +973,7 @@ class Componente:
 
 
 # Cómo se clasifica cada línea del cerebro en la pestaña "Registro" (filtros) y de qué color va su etiqueta.
-RAZONAMIENTO = {"IA", "Agente", "Plan", "Personalidad", "Cerebro", "Luna"}
+RAZONAMIENTO = {"IA", "Agente", "Plan", "Personalidad", "Cerebro", "Luna", "Tiempo"}
 PERCEPCION = {"Minecraft", "Jugador", "TikTok", "Evento", "WS", "Memoria", "Cuenta", "Montura"}
 PATRON_ERROR = re.compile(r"error|fall[oó]|no pude|no se pudo|exception|traceback|econn|\bwarn", re.I)
 NOMBRES_IA = {"groq": "Groq 20b", "groq_2": "Groq 20b · clave 2", "groq120": "Groq 120b", "groq120_2": "Groq 120b · clave 2",
@@ -1397,7 +1410,7 @@ class Panel:
             boton = Boton(nav.cuerpo, texto, variante="pestana", comando=lambda c=clave: self.mostrar_pagina(c))
             boton.pack(side="left", padx=(0, px(4)))
             self.pestanas[clave] = boton
-            pagina = Caja(self.contenido, relleno=16 if clave == "conversacion" else 24, expandir=True)
+            pagina = Caja(self.contenido, relleno=16 if clave == "conversacion" else 24)
             self.paginas[clave] = pagina
             constructor(pagina.cuerpo)
         self.mostrar_pagina("conversacion")
@@ -1474,7 +1487,7 @@ class Panel:
         entrada.e.bind("<Return>", lambda _e: self.enviar_mensaje())
         Boton(envio, f"Enviar a {NOMBRE}", "send", "primario", comando=self.enviar_mensaje).pack(side="left", padx=(px(8), 0))
 
-        feed = Caja(p, fondo=C.hundido, radio=8, relleno=16, expandir=True)
+        feed = Caja(p, fondo=C.hundido, radio=8, relleno=16)
         feed.pack(fill="both", expand=True)
         pie = tk.Frame(feed.cuerpo, bg=C.hundido)
         pie.pack(side="bottom", fill="x")
@@ -1542,8 +1555,8 @@ class Panel:
         Marca(fila_puerto, "Automático", self.v_auto, comando=self.actualizar_puerto).pack(side="left", padx=(0, px(16)))
         self.e_puerto = Entrada(fila_puerto, self.v_puerto, mono=True, ancho=8, justificar="right")
         self.marco_servidor = tk.Frame(self.marco_opciones, bg=C.tarjeta)
-        self.e_servidor = self.campo(self.marco_servidor, "Dirección del servidor", self.v_servidor, mono=True,
-                                     pista="play.amigos.net o 123.45.67.89:25570")
+        self.campo(self.marco_servidor, "Dirección del servidor", self.v_servidor, mono=True,
+                   pista="play.amigos.net o 123.45.67.89:25570")
         bloque = tk.Frame(self.marco_servidor, bg=C.tarjeta)
         bloque.pack(fill="x", pady=(0, px(12)))
         self.etiqueta(bloque, f"Cuenta de {NOMBRE}").pack(anchor="w", pady=(0, px(4)))
@@ -1926,10 +1939,17 @@ class Panel:
             f"Lo que {NOMBRE} ve, piensa, hace y dice por dentro. Si algo falla, mira aquí en «Errores»."))
         registro = Registro(p, vacio=f"Aquí verás lo que {NOMBRE} percibe, piensa y hace cuando pulses «Iniciar».")
         Boton(cab, "Limpiar", "delete_sweep", pequeno=True, comando=registro.vaciar).pack(side="right", anchor="n")
+        Boton(cab, "Abrir archivo", "folder_open", pequeno=True, comando=self.abrir_registro).pack(side="right", anchor="n", padx=(0, px(8)))
         self.filtros(p, [("Todo", None), ("Juego", "percepcion"), ("Pensamiento", "razonamiento"), ("Acciones", "accion"), ("Voz", "voz"),
                          ("Errores", "error")], registro)
         registro.caja.pack(fill="both", expand=True)
         self.registros["registro"] = registro
+
+    def abrir_registro(self):
+        if ARCHIVO_REGISTRO.exists():
+            os.startfile(ARCHIVO_REGISTRO)
+        else:
+            self.sistema("Todavía no hay registro guardado: se crea al pulsar «Iniciar».")
 
     def construir_orbe(self, p):
         cab = self.cabecera_tarjeta(p, "Orbe", grande=True, descripcion=(
@@ -2171,7 +2191,7 @@ class Panel:
                 with connect(URI_BOT, open_timeout=3) as ws:
                     ws.send(mensaje)
             except Exception as error:  # el cerebro puede estar reiniciándose
-                self.cola.put(("llamar", lambda: self.sistema(al_fallar or f"No pude avisar al cerebro: {error}")))
+                self.cola.put(("llamar", lambda e=error: self.sistema(al_fallar or f"No pude avisar al cerebro: {e}")))
         threading.Thread(target=enviar, daemon=True).start()
 
     # ---------------------------------------------------------- columna derecha
@@ -2268,7 +2288,7 @@ class Panel:
                 guardar_env({"LUNA_SKIN": origen})
                 self.cola.put(("llamar", lambda: self.skin_lista(img, activado, aviso)))
             except Exception as error:  # descarga, formato, permisos...
-                self.cola.put(("llamar", lambda: self.skin_fallida(error)))
+                self.cola.put(("llamar", lambda e=error: self.skin_fallida(e)))
 
         threading.Thread(target=trabajo, daemon=True).start()
 
@@ -2473,6 +2493,7 @@ class Panel:
         self.raiz.after(100, self.procesar_cola)
 
     def al_recibir_linea(self, clave, linea):
+        apuntar(clave, linea)
         m = re.match(r"^\[([^\]]+)\]\s*(.*)$", linea)
         etiqueta, mensaje = (m.group(1), m.group(2)) if m else ("Log", linea)
         error = bool(PATRON_ERROR.search(linea)) or (not m and bool(re.match(r"\s+at |\w*Error\b", linea)))
@@ -2645,7 +2666,7 @@ class Panel:
         cerebro = self.componentes["cerebro"]
         if cerebro.estado == "listo":
             self.insignia.poner(f"{NOMBRE} está jugando", punto=C.exito, fondo=C.exito_cont, color=C.sobre_exito_cont, borde="")
-            self.lbl_pista.configure(text=f"Escríbele abajo, o en el chat del juego empezando por «!» o con su nombre.")
+            self.lbl_pista.configure(text="Escríbele abajo, o en el chat del juego empezando por «!» o con su nombre.")
             self.lbl_modo.configure(text="En vivo")
         elif cerebro.vivo:
             self.insignia.poner(cerebro.detalle.capitalize() or "Arrancando…", punto=C.aviso, fondo=C.alto, color=C.sobre_aviso_cont, borde=C.borde)

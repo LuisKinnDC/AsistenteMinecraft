@@ -116,7 +116,7 @@ def convertir_antigua(img):
         tapas = [trozo.crop((4 + 4 * i, 0, 8 + 4 * i, 4)).transpose(Image.FLIP_LEFT_RIGHT) for i in range(2)]
         dx, dy = destino
         orden = [2, 1, 0, 3]  # al reflejar, exterior e interior se intercambian
-        for i, cara in enumerate(caras):
+        for i in range(4):
             nueva.paste(caras[orden[i]], (dx + 4 * i, dy + 4))
         nueva.paste(tapas[0], (dx + 4, dy))
         nueva.paste(tapas[1], (dx + 8, dy))
